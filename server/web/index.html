@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0b0b0d">
-<meta name="description" content="Duty On 开工啦：AI 在干活，她替你盯着。下载 Windows 桌宠，把角色、声音和设置存进自己的云空间。">
+<meta name="description" content="Duty On 开工啦：AI 开工，她来值班。下载 Windows 桌宠，把角色、声音和设置存进自己的云空间。">
 <title>Duty On 开工啦 · 下载与云空间</title>
 <link rel="icon" href="/img/icon.png">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/secondary-display.css">
 <script src="/app.js" defer></script>
 <script src="/gen.js" defer></script>
+<script src="/providers.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#download">跳到下载</a>
@@ -23,7 +24,9 @@
     <span class="brand-cn">开工啦</span>
   </a>
   <nav class="nav" aria-label="页面导航">
+    <a href="#features">功能</a>
     <a href="#download">下载</a>
+    <a href="#pc-desktop">PC 端</a>
     <a href="#secondary-display">副屏</a>
     <a href="#space">云空间</a>
   </nav>
@@ -39,8 +42,9 @@
 <main>
 <section class="hero">
   <div class="hero-copy">
-    <h1>AI 在干活，<br>她替你盯着。</h1>
-    <p class="lede">Trae、Qoder、Cursor、Codex、OpenCode、Claude Code 同时开着好几个任务，不用再来回切窗口看进度。Duty On 把它们的状态交给一个角色：没事就睡，有活就忙，要你点头时她会叫你。</p>
+    <p class="eyebrow"><span class="lamp lamp-working" aria-hidden="true"></span>多个 AI 编程工具 · 一个桌宠值班</p>
+    <h1>AI 开工，<br><em>她来值班。</em></h1>
+    <p class="lede">Trae、Qoder、Cursor、Codex、OpenCode、Claude Code、Antigravity 同时开着好几个任务，不用再来回切窗口看进度。Duty On 把它们的状态交给一个角色：没事就睡，有活就忙，要你点头时她会叫你。</p>
     <div class="cta">
       <a class="btn btn-ink" id="hero-download" href="#download">下载 Windows 版</a>
       <a class="btn" href="#space">打开我的云空间</a>
@@ -65,8 +69,36 @@
       </div>
       <ol class="tiles" id="scr-tiles"></ol>
     </div>
-    <figcaption>这是硬件屏上的画面，桌面版是同一套。</figcaption>
+    <figcaption>桌宠的三种状态在这里预览。只用 PC 也能收到提醒，无需外接屏幕。</figcaption>
   </figure>
+</section>
+
+<section class="block features" id="features" aria-labelledby="features-title">
+  <div class="block-head">
+    <div><p class="secondary-kicker">WHAT SHE DOES</p><h2 id="features-title">一个角色，替你看住所有任务</h2></div>
+  </div>
+  <div class="bento">
+    <article class="bento-card bento-wide">
+      <span class="bento-no">01</span>
+      <h3>状态一眼看清</h3>
+      <p>睡觉是全部空闲，忙碌是有任务在跑，叫你是有任务等你确认。不用切窗口，看她一眼就知道。</p>
+    </article>
+    <article class="bento-card">
+      <span class="bento-no">02</span>
+      <h3>要你点头时会叫你</h3>
+      <p>提醒音和任务面板配合，直接告诉你是哪一项任务在等。</p>
+    </article>
+    <article class="bento-card">
+      <span class="bento-no">03</span>
+      <h3>PC 与副屏都能用</h3>
+      <p>只用电脑也能收到提醒；接上专属副屏，桌宠就搬到主屏之外。<a href="#pc-desktop">看详细说明</a></p>
+    </article>
+    <article class="bento-card bento-wide">
+      <span class="bento-no">04</span>
+      <h3>自己创作角色，存进云空间</h3>
+      <p>分步引导完成资料、形象、动画、配音和发布。角色、声音和设置按账号保存，换电脑登录即可找回。<a href="#space">打开云空间</a></p>
+    </article>
+  </div>
 </section>
 
 <section class="block" id="download">
@@ -80,30 +112,20 @@
   <p class="fine">硬件屏用同一份源码交叉编译，说明见 <a href="https://github.com/marine841023/duty-on/tree/v2.0-dev/device" rel="noopener">device 目录</a>。</p>
 </section>
 
-<section class="block secondary-guide" id="secondary-display" aria-labelledby="secondary-title">
-  <div class="block-head">
-    <div><p class="secondary-kicker">SECONDARY DISPLAY</p><h2 id="secondary-title">给桌宠一块副屏</h2></div>
-    <p class="muted">先在图灵官方工具中选硬件模式，再到 Duty On 的「设备 → 副屏设备 → 副屏模式」选择对应输出。</p>
-  </div>
+<section class="block secondary-guide" id="pc-desktop" aria-labelledby="pc-title">
+  <div class="block-head"><div><p class="secondary-kicker">WINDOWS DESKTOP</p><h2 id="pc-title">PC 端：不用切窗口，也知道谁在等你</h2></div></div>
   <div class="secondary-modes">
-    <article class="secondary-card">
-      <span class="secondary-kicker">01 / DIRECT USB</span>
-      <h3>直连模式（USB）</h3>
-      <p>兼容的 TURZX 屏直接接收桌宠画面，不加入 Windows 桌面。</p>
-      <p class="secondary-step"><b>怎么开：</b>在图灵官方工具选「普通模式」，然后选 Duty On 的「直连模式（USB）」。当前输出为 720 × 1280。</p>
-    </article>
-    <article class="secondary-card">
-      <span class="secondary-kicker">02 / WINDOWS</span>
-      <h3>Windows 副屏模式</h3>
-      <p>全屏显示桌宠。横屏够宽时，一边放桌宠，另一边放系统监控。</p>
-      <p class="secondary-step"><b>怎么开：</b>选「桌面模式」、安装显示驱动并启用扩展显示；在 Duty On 选择 Windows 副屏模式，开启「TURZX 桌宠专属屏」。</p>
-    </article>
+    <article class="secondary-card"><h3>看任务，听提醒</h3><p>多个编程工具同时开工时，桌宠用睡觉、忙碌和提醒区分状态。需要确认时打开任务面板，看是哪项任务在等你。</p><p class="secondary-step">在「声音管理」里，可以单独设置 PC 提示音的输出设备和音量。</p></article>
+    <article class="secondary-card"><h3>让角色待在顺手的位置</h3><p>把桌宠拖到桌面一角。需要专心时从系统托盘隐藏角色，想再看时点托盘图标即可恢复。</p><p class="secondary-step">想换个角色？从<a href="#space">云空间</a>进入创作台，先查角色资料，再制作形象、动画和声音。</p></article>
   </div>
+</section>
+
+<section class="block secondary-guide" id="secondary-display" aria-labelledby="secondary-title">
+  <div class="block-head"><div><p class="secondary-kicker">SECONDARY DISPLAY</p><h2 id="secondary-title">副屏：把桌宠放在主屏之外</h2></div></div>
   <div class="secondary-details">
-    <p><b>鼠标留在主屏。</b>在 Windows 专属副屏开启「禁止鼠标进入」，整块副屏都受保护。按住 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> 可临时进入。</p>
-    <p><b>画面随屏幕调整。</b>标准 16:9 保留完整桌宠画面。超宽屏可选靠左或靠右，余下空间足够时显示系统监控。</p>
+    <p><b>设置专属屏。</b>在图灵工具里选「桌面模式」，安装显示驱动，在 Windows 启用扩展显示。然后到 Duty On 的「设备 → 副屏设备」，选择 Windows 副屏模式，开启「TURZX 桌宠专属屏」。</p>
+    <p><b>主屏继续工作。</b>开启「禁止鼠标进入」可避免指针误入副屏，按住 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> 可临时进入。超宽屏可让桌宠靠左或靠右，剩余宽度足够时会显示系统监控。</p>
   </div>
-  <p class="fine">Wi-Fi 配对请到「设备 → 无线设备」。PC 和 Windows 副屏的提示音，可在「声音管理」里单独选输出设备和音量。</p>
 </section>
 
 <section class="block" id="space">
@@ -112,6 +134,7 @@
     <p class="muted" id="space-sub">按角色存放你自己的动画和声音，还有 Live2D 模型和桌宠设置的备份。换一台电脑，登录同一个账号就能找回来。</p>
   </div>
 
+  <ol class="flow" id="space-flow" aria-label="云空间流程" data-phase="auth"><li data-p="auth">登录账号</li><li data-p="home">选择角色</li><li data-p="gen">AI 创作与发布</li></ol>
   <div id="auth-panel" class="auth">
     <form id="auth-form" class="tile-form" novalidate>
       <label for="username">用户名</label>
@@ -120,9 +143,9 @@
       <input id="password" name="password" type="password" autocomplete="current-password" required minlength="6" maxlength="1024" placeholder="至少 6 位">
       <div class="row">
         <button type="submit" class="btn btn-ink" name="action" value="login">登录</button>
-        <button type="submit" class="btn" name="action" value="register">创建账号</button>
+        <button type="submit" class="btn btn-quiet" name="action" value="register">没有账号？创建账号</button>
       </div>
-      <p class="fine">和桌宠里的云账号是同一个。没有密码找回，请自己记好。</p>
+      <p class="fine">新账号从 0 积分开始。手动新建角色、上传素材免费；使用 AI 生成或重抽需要积分。和桌宠使用同一个云账号。</p>
     </form>
     <ul class="points">
       <li><b>只有你能看到</b>内容按账号隔离，不公开、不分享。</li>
@@ -135,14 +158,23 @@
     <div class="space-bar">
       <div class="meter" id="meter" role="img" aria-label="存储用量"><span id="meter-fill"></span></div>
       <p class="muted" id="usage"></p>
+      <button type="button" class="btn" id="topup-toggle" aria-controls="topup" aria-expanded="false">充积分</button>
+      <button type="button" class="btn btn-quiet" id="provider-settings" hidden>平台参数</button>
       <button type="button" class="btn btn-quiet" id="logout">退出登录</button>
     </div>
+    <section id="topup" hidden aria-label="通联支付充值">
+      <h3>通联支付 · 充积分</h3><p>1 元兑 10 积分。选择金额后，用微信、支付宝或云闪付扫码。</p>
+      <button type="button" class="btn" data-yuan="20">¥20 · 200 积分</button>
+      <button type="button" class="btn" data-yuan="50">¥50 · 500 积分</button>
+      <p id="topup-message" role="status"></p><img id="topup-code" width="256" height="256" alt="通联支付收款码" hidden>
+      <button type="button" class="btn" id="topup-confirm" hidden>已付款，查询到账</button>
+    </section>
     <div class="progress" id="progress" hidden><span id="progress-fill"></span></div>
 
     <div id="view-home">
       <div class="sec-head">
  <h3>角色</h3>
-        <p class="muted">每个角色有空闲中、忙碌中、需要确认三种状态，各配一段动画和一个声音。点开角色就能修改。</p>
+        <p class="muted">想要新角色，点第一张「AI 创作新角色」，系统会一步步带你完成。已有角色点开可以单独更换动画和声音，卡片右上角的「AI 创作」可以重新生成。</p>
       </div>
       <ol class="chars" id="char-list"></ol>
 
@@ -176,53 +208,36 @@
     <div id="view-gen" hidden>
       <button type="button" class="btn btn-quiet" id="gen-back">返回角色</button>
       <div class="gen-head">
-        <h3 id="gen-title">重新生成</h3>
-        <span class="badge">功能预览</span>
+        <h3 id="gen-title">角色创作台</h3>
+        <span class="badge" id="gen-save-state" role="status">正在读取</span>
+        <div class="gen-toolbar" id="gen-toolbar" hidden>
+          <span id="gen-budget-info" class="fine"></span>
+          <button type="button" class="btn" id="gen-save">保存草稿</button>
+          <button type="button" class="btn" id="gen-reload">重新读取</button>
+        </div>
       </div>
-      <p class="gen-notice">生成服务还在接入中。这一页用演示数据走一遍完整流程，不会修改角色，也不会上传任何文件。</p>
-
-      <ol class="gen-steps">
-        <li class="gen-step" id="gen-step-image">
-   <div class="gen-step-head"><span class="gen-no">1</span><h4>角色形象</h4><span class="gen-state" id="gen-image-state"></span></div>
-   <p class="muted">上传一张清楚的角色全身图，背景越干净越好。默认用这个角色现在"忙碌中"动画的第一帧。</p>
-   <div class="gen-image">
-            <div class="gen-ref" id="gen-ref">没有图片</div>
-     <div class="gen-image-side">
-       <div class="row">
-         <label class="btn file-btn">上传角色图<input type="file" id="gen-image-file" accept=".png,.jpg,.jpeg,.webp,.gif"></label>
-       </div>
-       <ul class="gen-traits" id="gen-traits"></ul>
-     </div>
-   </div>
-        </li>
-
-        <li class="gen-step" id="gen-step-describe">
-   <div class="gen-step-head"><span class="gen-no">2</span><h4>动作描述</h4><span class="gen-state" id="gen-describe-state"></span></div>
-          <p class="muted">AI 看图后给三种状态各写一段动作。觉得不对可以直接改字，或者只让它重写某一段。</p>
-          <div class="row"><button type="button" class="btn btn-ink" id="gen-describe">让 AI 看图写描述</button></div>
-   <ol class="gen-descs" id="gen-descs"></ol>
-   <p class="fine">每段描述都会自动附上：镜头固定、角色居中、首尾姿势相同、纯色背景、时长约 4 秒。</p>
-        </li>
-
- <li class="gen-step" id="gen-step-animate">
-          <div class="gen-step-head"><span class="gen-no">3</span><h4>生成动画</h4><span class="gen-state" id="gen-animate-state"></span></div>
-          <p class="muted">每种状态出 3 个备选，每个都会自动去背景、首尾衔接、压缩成 GIF，再由 AI 检查形象和循环。满意的点"设为主动画"。</p>
-          <div class="row"><button type="button" class="btn btn-ink" id="gen-animate">生成全部动画</button></div>
-          <div id="gen-cands"></div>
- </li>
-
-        <li class="gen-step" id="gen-step-voice">
-          <div class="gen-step-head"><span class="gen-no">4</span><h4>声音</h4><span class="gen-state" id="gen-voice-state"></span></div>
-   <p class="muted">上传一段 10–30 秒的说话录音，克隆出这个声音，再让它带着情绪说出你写的台词。</p>
-   <div class="gen-voice-ref">
-     <div class="gen-voice-file" id="gen-voice-file">还没有录音</div>
-     <label class="btn file-btn">上传录音<input type="file" id="gen-voice-upload" accept=".wav,.mp3,.m4a,.ogg,.flac"></label>
-          </div>
-   <label class="gen-consent"><input type="checkbox" id="gen-consent"> 这是我自己的声音，或者我已经得到声音主人的同意</label>
-   <div class="row"><button type="button" class="btn btn-ink" id="gen-clone">克隆声音</button></div>
-   <ol class="gen-lines" id="gen-lines"></ol>
- </li>
-      </ol>
+      <div id="gen-activity" class="gen-activity" role="status" aria-live="polite"></div>
+      <div id="gen-operation" class="gen-operation" role="status" aria-live="polite" hidden></div>
+      <div class="gen-studio wiz">
+        <nav id="gen-nav" class="gen-nav wiz-steps" aria-label="角色创作步骤"></nav>
+        <div class="gen-studio-main">
+          <div id="gen-service"></div>
+          <div id="gen-workspace" class="gen-steps"></div>
+          <div id="gen-options"></div>
+          <details class="gen-step" id="gen-history-panel" hidden>
+            <summary id="gen-task-count">本步骤历史候选</summary>
+            <p class="fine">比较当前步骤的重抽结果，选用满意的版本。新结果不会自动覆盖已选版本。</p>
+            <div id="gen-history" class="gen-history"></div>
+            <div id="gen-cleanup" class="row"></div>
+          </details>
+        </div>
+      </div>
+      <div class="wiz-bar" id="wiz-bar" hidden>
+        <button type="button" class="btn" id="wiz-prev">上一步</button>
+        <div class="wiz-mid"><b id="wiz-where"></b><span class="fine" id="wiz-gate" role="status"></span></div>
+        <button type="button" class="btn btn-ink" id="wiz-next">下一步</button>
+      </div>
+      <dialog id="gen-dialog" class="gen-dialog" aria-label="创作操作"><div id="gen-dialog-body"></div><button type="button" class="btn" id="gen-dialog-close">关闭</button></dialog>
     </div>
   </div>
 </section>
@@ -236,5 +251,12 @@
 </footer>
 
 <p id="status" class="toast" role="status" aria-live="polite" hidden></p>
+<dialog id="provider-dialog" class="gen-dialog" aria-label="平台参数管理">
+  <h3>平台参数</h3>
+  <p class="muted">配置加密保存在服务端数据库中。已保存的密钥不会回显，留空保留原密钥。修改对新领取的任务生效。</p>
+  <p class="fine">火山 Coding Plan 的网站后台用途需按套餐约定确认。连接测试会调用一次模型，可能消耗少量额度。</p>
+  <div id="provider-forms"></div>
+  <button type="button" class="btn" id="provider-close">关闭</button>
+</dialog>
 </body>
 </html>

@@ -1,11 +1,12 @@
 FROM golang:1.27.4-alpine AS build
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY *.go ./
 COPY web ./web
 RUN CGO_ENABLED=0 go test ./... && go build -trimpath -ldflags="-s -w" -o /dutyon-cloud .
 
 FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --chown=10001:10001 runtime-data /data
 COPY --from=build /dutyon-cloud /usr/local/bin/dutyon-cloud
 USER 10001:10001

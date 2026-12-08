@@ -81,3 +81,5 @@ server/dutyon-cloud-linux
 server/.env
 server/packages/
 server/*backup*.tar.gz
+server/worker/__pycache__/
+/server/payment-keys/

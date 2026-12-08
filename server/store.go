@@ -58,10 +58,12 @@ type manifestEntry struct {
 }
 
 type Store struct {
-	mu     sync.Mutex
-	dir    string
-	users  []User
-	tokens map[string]tokenInfo
+	mu         sync.Mutex
+	settingsMu sync.Mutex
+	creditsMu  sync.Mutex
+	dir        string
+	users      []User
+	tokens     map[string]tokenInfo
 }
 
 func OpenStore(dir string) (*Store, error) {
@@ -162,6 +164,9 @@ func (s *Store) CreateUser(name, saltHex, hashHex string) (User, error) {
 		Hash:       hashHex,
 		Created:    time.Now().UTC(),
 		QuotaBytes: quotaPerUser,
+	}
+	if _, err := s.creditBalance(id); err != nil {
+		return User{}, err
 	}
 	s.users = append(s.users, u)
 	if err := s.saveUsersLocked(); err != nil {

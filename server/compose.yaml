@@ -3,11 +3,41 @@ services:
     build: .
     image: dutyon-cloud:local
     restart: unless-stopped
+    environment:
+      ALLINPAY_CUSID: ${ALLINPAY_CUSID:-}
+      ALLINPAY_APPID: ${ALLINPAY_APPID:-}
+      ALLINPAY_NOTIFY_URL: ${ALLINPAY_NOTIFY_URL:-}
+      ALLINPAY_SANDBOX: ${ALLINPAY_SANDBOX:-0}
+      ALLINPAY_PRIVATE_KEY_FILE: /run/allinpay/merchant-private.pem
+      ALLINPAY_PLATFORM_KEY_FILE: /run/allinpay/platform-public.pem
+      <<: &generation-env
+        GENERATION_WORKER_TOKEN: ${GENERATION_WORKER_TOKEN:-}
+        GENERATION_ADMIN_USERS: ${GENERATION_ADMIN_USERS:-}
+        PROVIDER_MASTER_KEY_FILE: ${PROVIDER_MASTER_KEY_FILE:-}
+        GENERATION_PUBLIC_URL: ${GENERATION_PUBLIC_URL:-}
+        ARK_API_KEY: ${ARK_API_KEY:-}
+        ARK_MODEL: ${ARK_MODEL:-}
+        ARK_VISION: ${ARK_VISION:-false}
+        ARK_BASE_URL: ${ARK_BASE_URL:-https://ark.cn-beijing.volces.com/api/v3}
+        IMAGE_PROVIDER: ${IMAGE_PROVIDER:-aliyun}
+        PACKY_API_KEY: ${PACKY_API_KEY:-}
+        PACKY_BASE_URL: ${PACKY_BASE_URL:-https://slb-v1.api.fan}
+        PACKY_IMAGE_MODEL: ${PACKY_IMAGE_MODEL:-gpt-image-2.6-flare}
+        DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+        DASHSCOPE_WORKSPACE_ID: ${DASHSCOPE_WORKSPACE_ID:-}
+        DASHSCOPE_REGION: ${DASHSCOPE_REGION:-cn-beijing}
+        DASHSCOPE_BASE_URL: ${DASHSCOPE_BASE_URL:-}
+        COSYVOICE_MODEL: ${COSYVOICE_MODEL:-cosyvoice-v3.5-plus}
+        ALI_TTS_MODEL: ${ALI_TTS_MODEL:-qwen-audio-3.1-tts-next}
+        MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
+        MINIMAX_BASE_URL: ${MINIMAX_BASE_URL:-https://api.minimax.cn}
+        MINIMAX_VIDEO_MODEL: ${MINIMAX_VIDEO_MODEL:-MiniMax-H3-Lite}
     command: ["--addr", ":8787", "--data", "/data", "--trusted-proxy", "172.30.84.3/32"]
     ports: ["127.0.0.1:8787:8787"]
     volumes:
       - cloud-data:/data
       - ./packages:/packages:ro
+      - ${ALLINPAY_KEY_DIR:-./payment-keys}:/run/allinpay:ro
     read_only: true
     tmpfs: ["/tmp:size=16m,noexec,nosuid"]
     security_opt: ["no-new-privileges:true"]
@@ -17,6 +47,28 @@ services:
     networks:
       cloud-net:
         ipv4_address: 172.30.84.2
+    logging:
+      options: {max-size: "10m", max-file: "3"}
+  generation-worker:
+    build: ./worker
+    image: dutyon-generation-worker:local
+    profiles: [generation]
+    restart: unless-stopped
+    environment:
+      <<: *generation-env
+      GENERATION_SERVER_URL: http://cloud:8787
+      MEDIA_HOST_SUFFIXES: ${MEDIA_HOST_SUFFIXES:-aliyuncs.com,aliyun.com,minimax.cn,minimaxi.com,hailuoai.com,volces.com,volcengine.com}
+    depends_on:
+      cloud:
+        condition: service_healthy
+    read_only: true
+    tmpfs: ["/tmp:size=384m,noexec,nosuid"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    mem_limit: 1g
+    cpus: 1
+    pids_limit: 64
+    networks: [cloud-net]
     logging:
       options: {max-size: "10m", max-file: "3"}
   caddy:

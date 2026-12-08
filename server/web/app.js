@@ -98,7 +98,7 @@ async function api(path, options) {
   if (!options) options = Object.create(null);
   const headers = Object.assign(Object.create(null), options.headers);
   if (token) headers.Authorization = 'Bearer ' + token;
-  let body;
+  let body = options.body;
   if (options.json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(options.json); }
   const res = await fetch(path, { method: options.method || 'GET', headers, body, cache: 'no-store', credentials: 'omit' });
   if (!res.ok) {
@@ -193,6 +193,8 @@ const STATES = [
   ['alert', '需要确认', 'lamp-alert', '有任务等你确认时'],
 ];
 
+const VOICE_SCENES = [['welcome', '桌宠上线', 'lamp-idle', '桌宠上线时'], ...STATES];
+
 const characters = () => Array.isArray(config.customCharacters) ? config.customCharacters : [];
 const fileOf = name => name ? manifest.find(f => f.path === 'animations/' + name) : undefined;
 const soundOf = (id, state) => {
@@ -209,15 +211,20 @@ function referencedNames() {
   return names;
 }
 
+function setPhase(phase) { const flow = $('space-flow'); if (flow) flow.dataset.phase = phase; }
 function showSpace(logged) {
+  setPhase(logged ? 'home' : 'auth');
   $('auth-panel').hidden = logged;
   $('space-panel').hidden = !logged;
   if (!logged) {
+    clearTopup();
+    if (typeof resetProviderAdmin === 'function') resetProviderAdmin();
     manifest = [];
     config = Object.create(null);
     configRev = '';
     openCharId = '';
     genCharId = '';
+    if (typeof resetGen === 'function') resetGen();
     for (const url of previews.values()) URL.revokeObjectURL(url);
     previews.clear();
     $('space-title').textContent = '云空间';
@@ -241,10 +248,62 @@ async function refresh() {
   const ratio = profile.quotaBytes ? profile.usedBytes / profile.quotaBytes : 0;
   $('meter-fill').style.width = Math.min(100, ratio * 100).toFixed(1) + '%';
   $('meter').classList.toggle('full', ratio > 0.9);
-  $('usage').textContent = '已用 ' + fmtSize(profile.usedBytes) + '，共 ' + fmtSize(profile.quotaBytes) + '。';
+  renderBalance(profile);
   showSpace(true);
+  if (typeof loadProviderAdmin === 'function') loadProviderAdmin();
   render();
 }
+
+function renderBalance(profile) {
+  $('usage').textContent = '剩余 ' + profile.credits + ' 积分（1 元 = 10 积分） · 已用 ' + fmtSize(profile.usedBytes) + '，共 ' + fmtSize(profile.quotaBytes) + '。';
+}
+
+let topupSession = 0, topupTimer, topupURL, topupID;
+function clearTopup() {
+  topupSession++; clearTimeout(topupTimer); topupID = '';
+  if (topupURL) URL.revokeObjectURL(topupURL);
+  topupURL = ''; $('topup-code').removeAttribute('src'); $('topup-code').hidden = true;
+  $('topup-message').textContent = ''; $('topup-confirm').hidden = true;
+  $('topup').hidden = true; $('topup-toggle').setAttribute('aria-expanded', 'false');
+  document.querySelectorAll('[data-yuan]').forEach(button => { button.disabled = false; });
+}
+function openTopup() { $('topup').hidden = false; $('topup-toggle').setAttribute('aria-expanded', 'true'); }
+$('topup-toggle').onclick = () => $('topup').hidden ? openTopup() : clearTopup();
+async function checkPayment(manual) {
+  const session = topupSession, id = topupID;
+  if (!id) return;
+  clearTimeout(topupTimer);
+  try {
+    const result = await (await api('/api/payments/' + (manual ? 'confirm' : 'status') + '?id=' + encodeURIComponent(id), {method: manual ? 'POST' : 'GET'})).json();
+    if (session !== topupSession || id !== topupID) return;
+    if (result.paid) {
+      const profile = await (await api('/api/profile')).json();
+      if (session !== topupSession || id !== topupID) return;
+      clearTopup(); openTopup(); renderBalance(profile);
+      $('topup-message').textContent = '积分已到账，当前余额 ' + profile.credits + ' 积分。';
+      if (typeof gen !== 'undefined' && gen) await genRefreshCredits();
+      return;
+    }
+    if (result.expired) { $('topup-code').hidden = true; $('topup-message').textContent = '付款码已过期。已付款请查询到账，不要重复支付。'; return; }
+    if (manual) $('topup-message').textContent = '尚未确认到账。已付款请勿重复支付。';
+  } catch (err) { if (session === topupSession) $('topup-message').textContent = err.message; }
+  if (session === topupSession && id === topupID) { clearTimeout(topupTimer); topupTimer = setTimeout(() => checkPayment(false), 4000); }
+}
+$('topup-confirm').onclick = () => checkPayment(true);
+document.querySelectorAll('[data-yuan]').forEach(button => { button.onclick = async () => {
+  clearTopup(); openTopup(); const session = topupSession, yuan = Number(button.dataset.yuan);
+  document.querySelectorAll('[data-yuan]').forEach(choice => { choice.disabled = true; });
+  $('topup-message').textContent = '正在获取支付码…';
+  try {
+    const order = await (await api('/api/payments/create', {method:'POST', json:{yuan}})).json();
+    if (session !== topupSession) return;
+    topupID = order.id; topupURL = URL.createObjectURL(new Blob([Uint8Array.from(atob(order.qr), char => char.charCodeAt(0))], {type:'image/png'}));
+    $('topup-code').src = topupURL; $('topup-code').hidden = false; $('topup-confirm').hidden = false;
+    $('topup-message').textContent = '请扫码支付 ' + yuan + ' 元，到账 ' + order.credits + ' 积分。';
+    topupTimer = setTimeout(() => checkPayment(false), 4000);
+  } catch (err) { if (session === topupSession) $('topup-message').textContent = err.message; }
+  finally { if (session === topupSession) document.querySelectorAll('[data-yuan]').forEach(choice => { choice.disabled = false; }); }
+}; });
 
 // 改设置：取最新一版 → 改 → 带版本号保存；别处刚改过（412）就重读再改一次
 async function saveConfig(mutate) {
@@ -438,7 +497,7 @@ async function deleteCharacter(id) {
   const c = characters().find(x => x.id === id);
   if (!c) return;
   if (config.activeCharacterId === id) throw new Error('桌宠正在用这个角色。先在桌宠里换成别的角色，再回来删除。');
-  const names = STATES.map(([state]) => c[state]).concat(STATES.map(([state]) => soundOf(id, state))).filter(Boolean);
+  const names = STATES.map(([state]) => c[state]).concat(VOICE_SCENES.map(([state]) => soundOf(id, state))).filter(Boolean);
   await saveConfig(cfg => {
     cfg.customCharacters = (cfg.customCharacters || []).filter(x => x.id !== id);
     if (cfg.stateAudio) delete cfg.stateAudio[id];
@@ -453,6 +512,7 @@ async function deleteCharacter(id) {
 function render() {
   const generating = genCharId ? characters().find(c => c.id === genCharId) : undefined;
   const open = characters().find(c => c.id === openCharId);
+  setPhase(generating ? 'gen' : 'home');
   $('view-gen').hidden = !generating;
   $('view-home').hidden = !!open || !!generating;
   $('view-char').hidden = !open || !!generating;
@@ -475,22 +535,29 @@ function renderHome() {
       dot.title = label + (c[state] ? '：有动画' : '：还没有动画') + (soundOf(c.id, state) ? '，有声音' : '');
       lamps.append(dot);
     }
-    const sounds = STATES.filter(([state]) => soundOf(c.id, state)).length;
+    const sounds = VOICE_SCENES.filter(([state]) => soundOf(c.id, state)).length;
     const meta = el('span', 'sub', (sounds ? sounds + ' 个声音' : '没有声音') + (config.activeCharacterId === c.id ? '，桌宠正在用' : ''));
     button.append(previewBox('char-thumb', shown, (c.name || '?').slice(0, 1)), el('span', 'char-name', c.name || '没有名字'), lamps, meta);
     button.addEventListener('click', () => { openCharId = c.id; render(); window.scrollTo({ top: $('space').offsetTop, behavior: reducedMotion ? 'auto' : 'smooth' }); });
     // "重新生成"放在卡片右上角，和卡片按钮并列（按钮里不能再套按钮）
-    const regen = el('button', 'char-regen', '重新生成');
+    const regen = el('button', 'char-regen', 'AI 创作');
     regen.type = 'button';
     regen.addEventListener('click', () => openGen(c.id));
     card.className = 'char-card';
     card.append(button, regen);
     list.append(card);
   }
+  const ai = el('li');
+  const aiButton = el('button', 'char char-new char-ai');
+  aiButton.type = 'button';
+  aiButton.append(el('span', 'char-plus', '✦'), el('span', 'char-name', 'AI 创作新角色'), el('span', 'sub', '分步引导：资料 → 形象 → 动画 → 配音 → 发布'));
+  aiButton.addEventListener('click', () => run(createCharacter).then(() => { const id = openCharId; openCharId = ''; if (id) openGen(id); }));
+  ai.append(aiButton);
+  list.append(ai);
   const add = el('li');
   const addButton = el('button', 'char char-new');
   addButton.type = 'button';
-  addButton.append(el('span', 'char-plus', '+'), el('span', 'char-name', '新建角色'), el('span', 'sub', '用自己的动画做一个'));
+  addButton.append(el('span', 'char-plus', '+'), el('span', 'char-name', '手动新建角色'), el('span', 'sub', '自己上传动画和声音'));
   addButton.addEventListener('click', () => run(createCharacter));
   add.append(addButton);
   list.append(add);
@@ -552,7 +619,7 @@ function renderCharacter(c) {
   $('char-active').hidden = config.activeCharacterId !== c.id;
   const list = $('char-states');
   list.replaceChildren();
-  for (const [state, label, lamp, when] of STATES) {
+  for (const [state, label, lamp, when] of VOICE_SCENES) {
     const item = el('li', 'state');
     const head = el('div', 'state-head');
     const dot = el('span', 'lamp ' + lamp, lamp === 'lamp-alert' ? '!' : undefined);
@@ -585,7 +652,8 @@ function renderCharacter(c) {
     soundSlot.append(el('div', 'state-preview sound' + (sound ? ' on' : ''), '♪'), soundBody);
 
     const body = el('div', 'state-body');
-    body.append(animSlot, soundSlot);
+    if (state !== 'welcome') body.append(animSlot);
+    body.append(soundSlot);
     item.append(head, body);
     list.append(item);
   }

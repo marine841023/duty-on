@@ -237,10 +237,17 @@ func (a *App) handleProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "统计失败"})
 		return
 	}
+	credits, err := a.store.creditBalance(uid)
+	if err != nil {
+		writeJSON(w, 503, map[string]string{"error": "读取积分失败，请稍后重试"})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"username":   u.Name,
-		"usedBytes":  used,
-		"quotaBytes": u.QuotaBytes,
+		"credits":     credits,
+		"creditCents": creditCents,
+		"username":    u.Name,
+		"usedBytes":   used,
+		"quotaBytes":  u.QuotaBytes,
 	})
 }
 

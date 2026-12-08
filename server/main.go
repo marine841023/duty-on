@@ -1,6 +1,6 @@
 package main
 
-// dutyon-cloud — DutyOn 云端账户服务（纯标准库，单二进制）。
+// dutyon-cloud — DutyOn 云端账户服务（单二进制）。
 //
 // 用法：
 //   dutyon-cloud [--addr :8787] [--data ./data]     启动服务
@@ -35,16 +35,20 @@ type App struct {
 	trustedProxy *net.IPNet
 	authSlots    chan struct{}
 	fileSlots    chan struct{}
+	genMu        sync.Mutex
+	genWorkerAt  time.Time
 }
 
 func main() {
 	addr := flag.String("addr", ":8787", "HTTP 监听地址")
-	data := flag.String("data", "./data", "数据目录（JSON 存储）")
+	data := flag.String("data", "./data", "数据目录（账号、文件及加密参数库）")
 	healthcheck := flag.String("healthcheck", "", "探测指定健康检查 URL 后退出")
 	publish := flag.String("publish", "", "发布升级包（zip 路径）后退出")
 	kind := flag.String("kind", "update", "发布类型：update / installer / bundle")
 	proxy := flag.String("trusted-proxy", "", "可信反向代理 CIDR（仅该网段可传 X-Real-IP）")
 	notes := flag.String("notes", "", "升级说明（配合 --publish）")
+	configureProvider := flag.String("configure-provider", "", "从标准输入 JSON 保存供应商参数后退出")
+	testProvider := flag.String("test-provider", "", "测试已保存的供应商连接后退出（会调用模型）")
 	flag.Parse()
 	if *healthcheck != "" {
 		client := &http.Client{Timeout: 3 * time.Second}
@@ -64,6 +68,20 @@ func main() {
 		log.Fatalf("打开数据目录失败: %v", err)
 	}
 	app := &App{store: store, limiter: newLoginLimiter()}
+	if *configureProvider != "" {
+		if err := app.configureProviderFromInput(*configureProvider, os.Stdin); err != nil {
+			log.Fatal(err)
+		}
+		log.Print("供应商参数已加密保存")
+		return
+	}
+	if *testProvider != "" {
+		if err := app.testProviderConnection(context.Background(), *testProvider); err != nil {
+			log.Fatal(err)
+		}
+		log.Print("模型连接及 JSON 输出测试通过")
+		return
+	}
 	if *proxy != "" {
 		_, subnet, err := net.ParseCIDR(*proxy)
 		if err != nil {
@@ -102,6 +120,9 @@ func (app *App) Handler() http.Handler {
 	app.authSlots = make(chan struct{}, 4)
 	app.fileSlots = make(chan struct{}, 4)
 	mux := http.NewServeMux()
+	app.providerRoutes(mux)
+	app.generationRoutes(mux)
+	app.paymentRoutes(mux)
 	// 账户
 	mux.HandleFunc("/api/auth/register", method("POST", app.handleRegister))
 	mux.HandleFunc("/api/auth/login", method("POST", app.handleLogin))
