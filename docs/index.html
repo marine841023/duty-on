@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="dark">
 <title>Duty On · 开工啦 — AI 任务桌宠 + 硬件陪伴屏</title>
-<meta name="description" content="开工啦 (Duty On)：为中国 Trae 用户打造的 Live2D 桌面精灵与硬件陪伴屏。实时监控 Trae / Qoder / Cursor / Codex / OpenCode / Claude Code 六种工具的 AI 任务状态。原生 C++ 单进程，双向云同步，开源免费。">
+<meta name="description" content="开工啦 (Duty On)：为中国 Trae 用户打造的 Live2D 桌面精灵与硬件陪伴屏。实时监控 Trae / Qoder / Cursor / Codex / OpenCode / Claude Code / Antigravity 七种工具的 AI 任务状态。原生 C++ 单进程，双向云同步，开源免费。">
 <style>
   /* 视觉沿用桌宠本体与官网：黑色舞台、纸白文字、琥珀主题色，
      珊瑚红只留给"需要你"（提醒 / 危险操作）。 */
@@ -17,7 +17,7 @@
     --coral: #ff5f52; --coral-deep: #f2463b; --coral-ink: #2a0906;
     --idle: #7d8797; --thinking: #ae9fff; --tool: #ff9f45; --working: #ffc94d;
     --trae: #7ecf86; --qoder: #ff9f45; --cursor: #8ac2e6; --codex: #ffc94d;
-    --opencode: #e897c6; --claude: #f09a7c;
+    --opencode: #e897c6; --claude: #f09a7c; --antigravity: #7ce89e;
     --radius: 16px;
     --sans: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
     --round: "Arial Rounded MT Bold", "SF Pro Rounded", ui-rounded, var(--sans);
@@ -89,6 +89,9 @@
   .ide-card.claude { border-color: rgba(240,154,124,.4); }
   .ide-card.claude .ide-name { color: var(--claude); }
   .ide-card.claude::before { content: "🆕 2.0.17 新增"; display: block; font-size: 11px; color: var(--claude); margin-bottom: 8px; font-weight: 600; }
+  .ide-card.antigravity { border-color: rgba(124,232,158,.4); }
+  .ide-card.antigravity .ide-name { color: var(--antigravity); }
+  .ide-card.antigravity::before { content: "🆕 新增支持"; display: block; font-size: 11px; color: var(--antigravity); margin-bottom: 8px; font-weight: 600; }
 
   /* ---- 双形态 ---- */
   .split { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: stretch; }
@@ -186,17 +189,17 @@
       <div class="badges">
         <span class="badge badge-cn">🇨🇳 为中国 Trae 用户量身打造</span>
         <span class="badge">开源 · 原生 C++ 单进程 · 无 WebView · 实测 ~116MB</span>
-        <span class="badge">🚀 最新版 v2.0.16 · 官网下载与私有云空间</span>
+        <span class="badge">🚀 最新版 v2.0.25 · 官网下载与私有云空间</span>
       </div>
       <h1>Duty On<span class="zh">开工啦 · AI 在干活，她替你盯着</span></h1>
       <p class="tagline">
         同时开着好几个 AI 任务，不用再来回切窗口看进度。Duty On 把
-        <strong>Trae / Qoder / Cursor / Codex / OpenCode / Claude Code</strong>
-        六种工具的会话状态交给一个角色：没事就睡，有活就忙，要你点头时她会叫你。
+        <strong>Trae / Qoder / Cursor / Codex / OpenCode / Claude Code / Antigravity</strong>
+        七种工具的会话状态交给一个角色：没事就睡，有活就忙，要你点头时她会叫你。
         桌面精灵之外，还有一块<strong>硬件陪伴屏</strong>和<strong>双向同步的云空间</strong>。
       </p>
       <div class="cta">
-        <a class="btn btn-ink" href="https://dutyon.megrezsoft.com">⬇ 官网下载 v2.0.16</a>
+        <a class="btn btn-ink" href="https://dutyon.megrezsoft.com">⬇ 官网下载 v2.0.25</a>
         <a class="btn" href="https://github.com/marine841023/duty-on/releases">GitHub Releases</a>
         <a class="btn" href="https://gitee.com/megrezsoft/duty-on/releases">Gitee Releases</a>
         <a class="btn" href="#guide">📖 使用指南</a>
@@ -221,7 +224,7 @@
 
   <!-- 支持的工具 -->
   <section>
-    <h2 class="section-title">六大工具全覆盖</h2>
+    <h2 class="section-title">七大工具全覆盖</h2>
     <p class="section-sub">以 Trae 为核心，每个工具都有原生 Hook 集成，事件级实时通知，不是轮询猜测。</p>
     <div class="ide-grid">
       <div class="ide-card trae">
@@ -253,6 +256,11 @@
         <div class="ide-name">Claude Code</div>
         <span class="ide-badge" style="color:var(--claude)">CLI · 桌面 · IDE 扩展</span>
         <p class="ide-desc">~/.claude/settings.json 合并写入（尊重 CLAUDE_CONFIG_DIR），14 个事件含子代理与 StopFailure；Esc 中断由约一分钟后的空闲通知兜底。</p>
+      </div>
+      <div class="ide-card antigravity">
+        <div class="ide-name">Antigravity</div>
+        <span class="ide-badge" style="color:var(--antigravity)">App · CLI · IDE 扩展</span>
+        <p class="ide-desc">~/.gemini/config/hooks.json 维护独立 dutyon 条目，接入 6 类生命周期事件，支持 ask_question 提醒与用户取消/错误终止识别。</p>
       </div>
     </div>
   </section>
@@ -320,15 +328,15 @@
 
     <div class="gen">
       <div class="gen-head">
-        <h3>✨ 重新生成：一张图 + 一段录音，做出整个角色</h3>
-        <span class="badge">功能预览 · 后台接入中</span>
+        <h3>✨ 角色创作台：一张图 + 一段录音，做出整个角色</h3>
+        <span class="badge">五步创作 · 云端同步</span>
       </div>
-      <p>网页云空间已上线完整流程原型（演示数据，不会修改角色）：上传一张角色图，AI 看图写动作描述，每种状态生成 3 个备选动画并自动去背景、首尾衔接、AI 质检；再上传 10–30 秒录音克隆音色，带着情绪说出三种状态的台词。方案详见 <a href="https://github.com/marine841023/duty-on/blob/v2.0-dev/docs/generation-design.md">generation-design.md</a>。</p>
+      <p>网页云空间内置五步角色创作台（角色资料 → 角色形象 → 三种动画 → 声音与台词 → 检查并发布）：上传角色原图提取基准图，按状态生成透明背景动画（支持多图参考 / 首尾帧与复用原视频重导出），录制或上传单人声音克隆配音，发布后桌宠一分钟内自动同步。方案详见 <a href="https://github.com/marine841023/duty-on/blob/v2.0-dev/docs/generation-design.md">generation-design.md</a>。</p>
       <div class="gen-steps">
-        <div class="gen-step"><div class="gen-no">1</div><h5>角色形象</h5><p>上传一张干净背景的角色全身图，默认取当前"忙碌中"动画第一帧。</p></div>
-        <div class="gen-step"><div class="gen-no">2</div><h5>动作描述</h5><p>AI 看图后为三种状态各写一段动作，可直接改字或让 AI 重写某一段。</p></div>
-        <div class="gen-step"><div class="gen-no">3</div><h5>生成动画</h5><p>每种状态 3 个备选：去背景、首尾衔接、压缩 GIF、AI 质检打分，满意的设为主动画。</p></div>
-        <div class="gen-step"><div class="gen-no">4</div><h5>声音</h5><p>克隆你授权的声音，按台词 + 情绪 + 强度合成，选中即绑定到状态。</p></div>
+        <div class="gen-step"><div class="gen-no">1</div><h5>角色资料</h5><p>填写角色设定与限制，按需单独改写每个状态的动作与中文台词。</p></div>
+        <div class="gen-step"><div class="gen-no">2</div><h5>角色形象</h5><p>上传原图去背景生成干净基准图，原图与基准图独立保存可随时重抽。</p></div>
+        <div class="gen-step"><div class="gen-no">3</div><h5>三种动画</h5><p>支持多图参考或首尾帧生成视频，自动边缘采样抠图导出透明 GIF。</p></div>
+        <div class="gen-step"><div class="gen-no">4</div><h5>配音与发布</h5><p>登记音色逐句配音，检查预览后一键发布到同步云空间。</p></div>
       </div>
     </div>
   </section>
@@ -415,7 +423,7 @@
         <div class="step-num">3</div>
         <div>
           <h4>安装 Hook 集成（必做 ⚠️）</h4>
-          <p><strong>右键角色 → 安装 Hook 集成</strong>。一键写入 Trae / Qoder / Cursor / Codex / OpenCode / Claude Code 六个工具的 hook 配置（只合并自己的条目，其余设置原样保留），没有这一步宠物收不到任何 AI 状态。弹窗里会逐项列出每个工具的接入情况。</p>
+          <p><strong>右键角色 → 安装 Hook 集成</strong>。一键写入 Trae / Qoder / Cursor / Codex / OpenCode / Claude Code / Antigravity 七个工具的 hook 配置（只合并自己的条目，其余设置原样保留），没有这一步宠物收不到任何 AI 状态。弹窗里会逐项列出每个工具的接入情况。</p>
         </div>
       </div>
       <div class="step">
@@ -459,9 +467,9 @@
 │  └──────────────┬──────────────────┬────────────────┘ │
 └─────────────────┼──────────────────┼──────────────────┘
                   │ /hook (本机)     │ /api/status 轮询 (Wi-Fi)
-   ┌────┬─────┬───┴──┬─────┬────┬─────┐   ┌──────────┐
-   │Trae│Qoder│Cursor│Codex│ OC │Claude│   │ 📟 硬件屏 │
-   └────┴─────┴──────┴─────┴────┴─────┘   └──────────┘
+   ┌────┬─────┬───┴──┬─────┬────┬─────┬───┐ ┌──────────┐
+   │Trae│Qoder│Cursor│Codex│ OC │Claude│AGY│ │ 📟 硬件屏 │
+   └────┴─────┴──────┴─────┴────┴─────┴───┘ └──────────┘
                   │ 每分钟双向对账（rev / If-Match）
         ┌─────────┴──────────┐
         │ ☁ dutyon.megrezsoft.com │  下载 · OTA · 账号 · 云空间

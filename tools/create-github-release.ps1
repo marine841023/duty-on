@@ -1,14 +1,23 @@
-# Create GitHub releases with assets via REST API (runs under proxy).
-# ASCII-only script body; release notes are read from UTF-8 files.
+# Create GitHub release with assets via REST API.
+# Usage: powershell -File tools\create-github-release.ps1 [-Version 2.0.25] [-Proxy http://127.0.0.1:7000]
+param(
+  [string]$Version = '',
+  [string]$Proxy = ''
+)
+
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$proxy = 'http://127.0.0.1:7000'
+$root = Split-Path $PSScriptRoot -Parent
+if (-not $Version) {
+  $cmake = Get-Content (Join-Path $root 'device\CMakeLists.txt') -Raw
+  if ($cmake -match 'project\([^)]*?VERSION\s+(\d+\.\d+\.\d+)') { $Version = $Matches[1] }
+  else { throw 'Cannot parse project VERSION from device\CMakeLists.txt' }
+}
+$Version = $Version.TrimStart('v')
+$tag = "v$Version"
 
 # -- token from git credential store (never hardcode) --
-# NB: piping the query from nested powershell mangles line endings for
-# credential helpers (GCM sees no protocol field); use a temp file +
-# Start-Process stdin redirect instead (cmd /c is blocked by policy).
 $credQuery = Join-Path $env:TEMP 'dutyon-cred-github.txt'
 $credOut = Join-Path $env:TEMP 'dutyon-cred-github-out.txt'
 [System.IO.File]::WriteAllText($credQuery, "protocol=https`nhost=github.com`n")
@@ -30,50 +39,53 @@ $repo = 'marine841023/duty-on'
 $api  = "https://api.github.com/repos/$repo"
 $up   = "https://uploads.github.com/repos/$repo"
 
-# 仓库根（本脚本在 tools\ 下）——用相对路径，避免仓库迁移后硬编码绝对路径失效
-$root = Split-Path $PSScriptRoot -Parent
+$notesPath = Join-Path $root "docs\release-notes\$tag.md"
+if (-not (Test-Path -LiteralPath $notesPath)) { throw "Release notes not found: $notesPath" }
+$lines = Get-Content -LiteralPath $notesPath -Encoding UTF8
+$relName = ($lines | Where-Object { $_ -match '^# ' } | Select-Object -First 1) -replace '^# ', ''
+if (-not $relName) { $relName = "Duty On $tag" }
+$bodyText = (($lines | Where-Object { $_ -notmatch '^# ' }) -join "`n").Trim()
 
-$releases = @(
-  @{ Tag = 'v2.0.12'; Name = 'DutyOn v2.0.12 - Trae new-version compatibility fix'
-     Notes = (Join-Path $root 'docs\release-notes\v2.0.12.md')
-     Zip   = (Join-Path $root 'tools\dist\DutyOn-v2.0.12.zip')
-     Latest = $true }
+$assets = @(
+  @{ Path = (Join-Path $root "tools\dist\DutyOn_${Version}_x64-setup.exe"); Mime = 'application/vnd.microsoft.portable-executable' },
+  @{ Path = (Join-Path $root "tools\dist\DutyOn-$tag.zip"); Mime = 'application/zip' },
+  @{ Path = (Join-Path $root "tools\dist\DutyOn-update-$tag.zip"); Mime = 'application/zip' }
 )
+foreach ($a in $assets) {
+  if (-not (Test-Path -LiteralPath $a.Path)) { throw "Asset not found: $($a.Path)" }
+}
 
-foreach ($r in $releases) {
-  # notes body: drop the leading H1 (release name already covers it)
-  $lines = Get-Content -LiteralPath $r.Notes -Encoding UTF8
-  $bodyText = (($lines | Where-Object { $_ -notmatch '^# ' }) -join "`n")
+$proxyParams = @{}
+if ($Proxy) { $proxyParams['Proxy'] = $Proxy }
 
-  # reuse existing release for the tag if present, else create
-  try {
-    $rel = Invoke-RestMethod -Uri "$api/releases/tags/$($r.Tag)" -Headers $headers -Proxy $proxy -Method Get
-    Write-Output "[$($r.Tag)] release already exists (id $($rel.id)) - reusing"
-  } catch {
-    $payload = @{
-      tag_name   = $r.Tag
-      name       = $r.Name
-      body       = $bodyText
-      draft      = $false
-      prerelease = $false
-      make_latest = if ($r.Latest) { 'true' } else { 'false' }
-    } | ConvertTo-Json -Depth 4
-    $jsonBytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
-    $rel = Invoke-RestMethod -Uri "$api/releases" -Headers $headers -Proxy $proxy `
-      -Method Post -ContentType 'application/json; charset=utf-8' -Body $jsonBytes
-    Write-Output "[$($r.Tag)] release created (id $($rel.id))"
-  }
+try {
+  $rel = Invoke-RestMethod -Uri "$api/releases/tags/$tag" -Headers $headers @proxyParams -Method Get
+  Write-Output "[$tag] release already exists (id $($rel.id)) - reusing"
+} catch {
+  $payload = @{
+    tag_name    = $tag
+    name        = $relName
+    body        = $bodyText
+    draft       = $false
+    prerelease  = $false
+    make_latest = 'true'
+  } | ConvertTo-Json -Depth 4
+  $jsonBytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+  $rel = Invoke-RestMethod -Uri "$api/releases" -Headers $headers @proxyParams `
+    -Method Post -ContentType 'application/json; charset=utf-8' -Body $jsonBytes
+  Write-Output "[$tag] release created (id $($rel.id))"
+}
 
-  # upload zip asset unless one with the same name exists
-  $zipName = Split-Path -Leaf $r.Zip
-  $existing = $rel.assets | Where-Object { $_.name -eq $zipName }
+foreach ($a in $assets) {
+  $assetName = Split-Path -Leaf $a.Path
+  $existing = $rel.assets | Where-Object { $_.name -eq $assetName }
   if ($existing) {
-    Write-Output "[$($r.Tag)] asset $zipName already uploaded - skipping"
+    Write-Output "[$tag] asset $assetName already uploaded - skipping"
   } else {
-    Invoke-RestMethod -Uri "$up/releases/$($rel.id)/assets?name=$zipName" `
-      -Headers $headers -Proxy $proxy -Method Post `
-      -ContentType 'application/zip' -InFile $r.Zip | Out-Null
-    Write-Output "[$($r.Tag)] asset uploaded: $zipName ($([math]::Round((Get-Item $r.Zip).Length/1MB,2)) MB)"
+    Invoke-RestMethod -Uri "$up/releases/$($rel.id)/assets?name=$assetName" `
+      -Headers $headers @proxyParams -Method Post `
+      -ContentType $a.Mime -InFile $a.Path | Out-Null
+    Write-Output "[$tag] asset uploaded: $assetName ($([math]::Round((Get-Item $a.Path).Length/1MB,2)) MB)"
   }
 }
 Write-Output 'DONE'

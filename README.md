@@ -4,273 +4,198 @@
 
 # Duty On · 开工啦 — AI Task Pet + Desk Companion Screen
 
-**Your favorite character watches your AI IDE, so you don't have to.**
+**Your favorite character watches your AI agents, so you don't have to.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20ARM%20Linux%20(device)-blue)]()
-[![Built with C++](https://img.shields.io/badge/C%2B%2B-native%20%7C%20no%20WebView-00599C?logo=cplusplus&logoColor=white)]()
+[![Built with C++](https://img.shields.io/badge/C%2B%2B17-native%20%7C%20no%20WebView-00599C?logo=cplusplus&logoColor=white)]()
 [![Release](https://img.shields.io/github/v/release/marine841023/duty-on)](https://github.com/marine841023/duty-on/releases)
 
 **English** · [简体中文](README.zh-CN.md)
 
-[Official downloads](https://dutyon.megrezsoft.com/#download) · [GitHub releases](https://github.com/marine841023/duty-on/releases/latest) · [Gitee releases](https://gitee.com/megrezsoft/duty-on/releases) · [v2.0.21 notes](docs/release-notes/v2.0.21.md)
-
-### 🚀 v2.0 — Native C++ desktop pet + hardware companion screen
-
-> **Made for Chinese Trae users** — native Trae CN / TraeCode CN window-title
-> detection, multi-root workspace suffix stripping, 8 languages with
-> Simplified Chinese first.
->
-> **Desktop:** the whole app is a **single native C++ process** — no WebView,
-> no browser runtime. One `dutyon-pet.exe` embeds the HTTP server, state
-> machine, IDE scanner and metrics sampler, and renders Live2D/GIF pets
-> natively with GLFW + OpenGL + Cubism SDK (~116 MB measured with a Live2D
-> pet on screen, vs ~465 MB for the 1.x WebView version).
->
-> **Hardware device (new):** a **desk companion screen for AI tasks** built
-> from the same C++ codebase — a small display that shows a Live2D character
-> acting out the live status of every AI session on your PC (💤 sleeping /
-> ⚡ working / 🔔 alert) plus a task list and clock. ARM Linux (DRM/GBM
-> direct rendering, no X11), Wi-Fi provisioning with a captive portal,
-> 6-digit pairing code with the PC, and an automatic photo-frame mode when
-> the PC is away.
-
-**Downloads**
-| Platform | Link |
-|---|---|
-| 🖥 Windows desktop v2.0.16 | [Installer](https://dutyon.megrezsoft.com/api/app/artifact?kind=installer&sha256=acd0a4489a69387de4c5955d054a8f0ba35aba4af48fb2ffa3a3cb0cb995dcb8) · [Installer ZIP](https://dutyon.megrezsoft.com/api/app/artifact?kind=bundle&sha256=5f187586040b1e43d69ca272cefab102b1ef76c2f175867db72199dbc1c02fd8) |
-| 📟 Device source | [v2.0-dev branch](https://github.com/marine841023/duty-on/tree/v2.0-dev), `device/` dir (cross-compiled — see "Device build" below) |
-
-Current Windows release: **v2.0.21** — [release notes](docs/release-notes/v2.0.21.md).
-[Official downloads and private cloud space](https://dutyon.megrezsoft.com); local builds go to `tools/dist/`.
+[Official Downloads & Cloud](https://dutyon.megrezsoft.com/#download) · [GitHub Releases](https://github.com/marine841023/duty-on/releases/latest) · [Gitee Releases](https://gitee.com/megrezsoft/duty-on/releases) · [v2.0.25 Notes](docs/release-notes/v2.0.25.md)
 
 </div>
 
 ---
 
-## Put Duty On on a second screen
+## What is Duty On?
 
-| Mode | Use it for | Setup |
-| --- | --- | --- |
-| **Direct USB** | Sending the pet directly to a supported TURZX screen without extending the Windows desktop. | Select **Normal Mode** in the vendor's tool and **Direct USB** under **Device → Secondary Display → Display Mode**. Current support uses a fixed 720 × 1280 output. |
-| **Windows secondary display** | A full-screen pet on an extended display, with optional PC metrics on wider screens. | Select **Desktop Mode** in the vendor's tool, install its display driver, extend the Windows desktop, then select the Windows mode and enable the dedicated TURZX screen in Duty On. |
+Running AI coding agents across several IDEs and CLIs at once? Stop Alt-Tabbing to check whether they are still running, done, or blocked waiting for your approval.
 
-On a dedicated Windows screen, **Block Mouse Entry** keeps the pointer out of the entire display. Hold **Ctrl + Alt** to enter temporarily. The layout can place the pet to either side, with system metrics in the spare space when it fits. Wi-Fi pairing remains under **Device → Wireless Device**.
+**Duty On** receives native lifecycle hook events from **Trae / Qoder / Cursor / Codex / OpenCode / Claude Code / Google Antigravity** and distills every active session into one live character:
 
-## What is it?
+- 💤 **Sleeping** — all sessions are idle; she naps with floating Zzz
+- ⚡ **Working** — an AI turn or tool call is actively running
+- 🔔 **Alert** — an agent needs your permission or input (with configurable audio alerts, capped at two reminder rounds to stay unobtrusive)
+- ✅ **Completed** — briefly highlights a finished turn with a green lamp and chime
 
-Running AI agents in several IDE windows at once? Stop Alt-Tabbing to check
-whether they're still working, done, or waiting for your confirmation.
-**Duty On** condenses the live status of every **Trae** / Qoder / Cursor / Claude Code /
-Codex / OpenCode session into one character:
+**One C++17 codebase, two form factors:**
 
-- 💤 **Sleeping** — everything is idle (she naps, Zzz…)
-- ⚡ **Working** — an AI task is running right now
-- 🔔 **Alert** — an agent needs your confirmation **right now**
-
-**Two form factors, one codebase:**
-
-| | 🖥 Desktop (Windows) | 📟 Device (ARM Linux screen) |
+| | 🖥 Windows Desktop | 📟 ARM Linux Companion Screen |
 |---|---|---|
-| Form | transparent floating Live2D/GIF pet | standalone small screen (480×800 portrait / 800×480 landscape) |
-| Rendering | GLFW + OpenGL + ImGui | DRM/GBM direct GLES3 (no X11) |
-| Link | embedded local backend | Wi-Fi polling of the PC's `/api/status` |
-| Characters & config | shared `~/.dutyon/` | auto-synced from the PC (models, audio) |
-| Extras | status bar, system monitor, mini mode | task list + clock + photo-frame mode |
+| Form | Transparent floating Live2D / GIF pet + USB/extended secondary display | Standalone desk screen (480×800 portrait / 800×480 landscape) |
+| Rendering | GLFW + OpenGL + Dear ImGui (no WebView) | DRM/GBM + GLES3 direct rendering (no X11) |
+| Footprint | Single `dutyon-pet.exe` (~116 MB working set with Live2D) | Single ~14 MB binary |
+| Sync | Embedded local HTTP backend | Wi-Fi polling of PC `/api/status` + automatic model/audio sync |
+| Extras | Project status bar, system monitor, per-app audio output, mini mode | Duty tiles task list, themed clock, captive-portal Wi-Fi setup, photo frame |
 
-## 📟 The hardware companion screen
+---
 
-A low-cost ARM board (e.g. Orange Pi Zero 2W, H616 quad-core A53) with a
-small display becomes a **desk companion screen for your AI tasks**:
+## Download & Quick Start
 
-- **Live status acting** — the Live2D character switches motions with the
-  aggregate state of all AI sessions on the PC (sleeping / working / alert),
-  with task-event chimes
-- **Two-section layout** — Live2D character on top, task list below (project
-  name + status badge per row); multi-task mode splits dynamically and keeps
-  the character vertically centered
-- **Clock + status icons** — themed clock/date, Wi-Fi / PC link icons in the
-  corner (disconnected icons get a big red X overlay — readable at a glance)
-- **Wi-Fi provisioning** — without usable saved Wi-Fi credentials, the device
-  opens a hotspot (`DutyOn-XXXX`). Connect using the password on its screen;
-  the password is generated once and retained across restarts. A captive
-  portal helps pick your home Wi-Fi; if the phone does not open it, visit
-  `http://192.168.4.1/`. The hotspot uses 2.4 GHz channel 6 for compatibility.
-  The PC can later send a
-  "re-provision" command to switch networks
-- **Pairing & sync** — the screen shows a 6-digit pairing code; enter it on
-  the PC (right-click the pet → Device → Pair). Characters, Live2D models
-  and state audio sync automatically from the PC
-- **Photo-frame mode** — boots into a photo slideshow when no PC is
-  connected; switches back once paired
-- **Sound** — HDMI audio out; start/end/alert chimes per task, with custom
-  audio binding per state
+### Current Release: **v2.0.25** ([Release Notes](docs/release-notes/v2.0.25.md))
 
-### Device build (local cross-compilation)
+| Platform | Download |
+|---|---|
+| 🖥 Windows 10/11 x64 | [Installer](https://dutyon.megrezsoft.com/api/app/artifact?kind=installer&sha256=e8da22e99df3069ceb23ecf36753becec5deda829b3cd01510d24cc688e778fa) · [Installer ZIP (recommended)](https://dutyon.megrezsoft.com/api/app/artifact?kind=bundle&sha256=27b1180afa8a92a62512f56a790359cb5f3839ed782f9f7c1ff8b14e5bd501e6) |
+| 🔄 Existing Users | Right-click the pet → **Cloud Account → Check for Updates** for one-click OTA |
+| 📟 Hardware Device | Build from [`device/`](device/) via Windows cross-compilation (see below) |
 
-Cross-compile on a Windows host and push the binary straight to the device —
-no on-device compiling:
+> Upgrading preserves your `~/.dutyon/` settings, custom GIF characters, and Live2D models.
 
-```bash
-# 1. Place the Arm GNU 13.2 toolchain under tools/cross/ (see the notes in
-#    device/cmake/aarch64-toolchain.cmake)
-# 2. Pull a sysroot (EGL/GLES/GBM/DRM headers + libs) from the device into
-#    device/sysroot/
-# 3. Configure + build (output: device/build-cross/dutyon-pet, a single
-#    ~14 MB file)
-cmake -G Ninja -S device -B device/build-cross ^
-  -DCMAKE_TOOLCHAIN_FILE=device/cmake/aarch64-toolchain.cmake ^
-  -DCMAKE_BUILD_TYPE=Release -DCPR_ENABLE_SSL=OFF
-cmake --build device/build-cross -j
-# 4. Deploy (scp -> on-device deploy.sh -> service restart, ~1 minute)
-powershell .userdata/deploy-cross.ps1
+---
+
+## Supported AI Tools (7 Integrations)
+
+On startup, Duty On automatically detects installed tool directories and idempotently merges its own hook entries while leaving your existing settings and hooks untouched. You can also refresh or inspect status anytime via right-click → **Install IDE Integration** / **IDE Integration Status**.
+
+| Tool | Badge | Hook Config Path | Notes |
+|---|---|---|---|
+| **Trae / TraeCode CN** | `T` | `~/.trae-cn/hooks.json` | Native window title & multi-root workspace parsing; enable Hooks in Trae settings |
+| **Qoder / Qoder CN** | `Q` | `~/.qoder/settings.json`, `~/.qoder-cn/settings.json` | 12 lifecycle events including subagents, tool failures, permissions, and workspace-less chats |
+| **Cursor** | `C` | `~/.cursor/hooks.json` | Flat schema, 10 normalized events with compliant observer responses |
+| **Codex CLI** | `X` | `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) | 14 events; review and trust updated entries in Codex `/hooks` |
+| **OpenCode** | `O` | `~/.config/opencode/plugins/dutyon-bridge.js` | Server event-bus JS plugin with parent/child session and permission/question tracking |
+| **Claude Code** | `A` | `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`) | Covers CLI, desktop app, and IDE extensions (14 events); Esc interrupts fall back to idle notification |
+| **Google Antigravity** | `G` | `~/.gemini/config/hooks.json` | Covers App, CLI, IDE, and IDE extensions via dedicated `"dutyon"` hook; supports `ask_question` alerts, tool failures, and cancel/error stops |
+
+See [Hook Review](docs/hook-review.md) for protocol details, edge cases, and troubleshooting.
+
+---
+
+## Highlights
+
+### 🖥 Desktop Pet & Audio
+
+- **Live2D & Custom GIF Characters** — 5 built-in Cubism 4 models; drop any Cubism 4 model into `~/.dutyon/live2d/`, or build custom characters from **GIF / PNG / JPG / WebP / MP4 / WebM** with per-state animations and sounds.
+- **True Click-Through & Status Bar** — interactive only over the character and menus; per-project status bar with tool badges and click-to-focus window switching; 130×210 mini mode, 2× Hi-DPI, 8 languages, login autostart, and system tray controls.
+- **Independent Audio Output** — choose a dedicated Windows playback device and independent volume (0%–100%) for Duty On notifications without changing system volume.
+
+### 📺 Secondary Display Modes (TURZX 5.2" & Extended Screens)
+
+| Mode | Best for | Setup |
+|---|---|---|
+| **Direct USB** | Driving a compatible TURZX screen directly without extending the Windows desktop | Set **Normal Mode** in vendor tool → Duty On **Device → Secondary Display → Display Mode → Direct USB** (fixed 720×1280 output) |
+| **Windows Secondary Display** | Full-screen pet on an extended display with optional side-by-side PC metrics on ultrawides | Set **Desktop Mode** + vendor driver → extend display in Windows → enable Windows Secondary Display + Dedicated TURZX Screen in Duty On |
+
+Dedicated Windows displays support **Block Mouse Entry** (hold **Ctrl + Alt** to enter temporarily) and auto/left/right layouts. See [Secondary Display Layout](docs/secondary-display-layout.md) and [TURZX Guide](docs/turzx-display.md).
+
+### 📟 Hardware Companion Screen (ARM Linux)
+
+Pair a low-cost ARM board (reference: Orange Pi Zero 2W + Debian 13 + HDMI display) for an always-on desk status screen:
+
+- Live2D stage with animated status lamps, duty-tile task list, and themed clock.
+- Keyboard-free Wi-Fi provisioning via `DutyOn-XXXX` hotspot + captive portal, 6-digit PC pairing code, automatic character/audio sync, HDMI sound alerts, and automatic photo-frame mode when offline. See [Device Review](docs/device-review.md).
+
+### ☁️ Cloud Space & Character Studio
+
+The official cloud service is live at [dutyon.megrezsoft.com](https://dutyon.megrezsoft.com) (self-hostable via Docker; see [server/README.md](server/README.md)):
+
+- **Two-Way Sync** — versioned (`rev` / `If-Match`) config reconciliation, animation/model/audio sync, `cloud-trash` safety net for deletions, and in-use reference protection.
+- **Character Generation Studio** — 5-step web workflow (profile → base image → 3 state animations → voice & lines → review & publish) with multi-reference or first/last-frame video generation, chroma-key transparent GIF export, voice cloning, and encrypted provider management.
+
+---
+
+## Architecture
+
+```text
+┌────────────────────────────────────────────────────────────────┐
+│  dutyon-pet.exe (single native C++17 process, desktop + device)│
+│  ┌──────────────────────────────┬────────────────────────────┐ │
+│  │ Desktop: GLFW + OpenGL + ImGui│ Device: DRM/GBM GLES3     │ │
+│  │ Live2D / GIF · 2nd screen    │ Stage · Duty tiles · Clock │ │
+│  ├──────────────────────────────┴────────────────────────────┤ │
+│  │ Embedded backend: state machine · HTTP · scanner · hooks  │ │
+│  └───────────────┬────────────────────────────┬──────────────┘ │
+└──────────────────┼────────────────────────────┼────────────────┘
+                   │ POST /hook (127.0.0.1)     │ /api/status (Wi-Fi)
+  ┌────┬─────┬─────┴┬─────┬────┬──────┬───┐     ┌──────────────┐
+  │Trae│Qoder│Cursor│Codex│ OC │Claude│AGY│     │ 📟 Device    │
+  └────┴─────┴──────┴─────┴────┴──────┴───┘     └──────────────┘
 ```
 
-> Reference hardware: Orange Pi Zero 2W (H616) + Debian 13 + HDMI display.
-> The Cubism Native SDK must be placed manually at
-> `device/third_party/CubismNativeSdk/`.
+| Canonical Event | Meaning | Session Status |
+|---|---|---|
+| `SessionStart` | Session created | Online (`idle`) |
+| `UserPromptSubmit` / `PreModelRequest` | User message / new model turn | `thinking` (working) |
+| `PreToolUse` / `PostToolUse` / `PostToolUseFailure` | Tool start / finish / failure | `tool-use` ↔ `thinking` |
+| `Notification` / `PermissionRequest` / ask-user tools (`ask_question`, etc.) | Waiting for user approval or answer | `confirmation-needed` (🔔 alert) |
+| `PermissionResolved` | Permission / question answered | Clears only matching request |
+| `Stop` | Agent turn finished | Once all child agents finish → `completed` (30s) → `idle` |
+| `Interrupt` / `StopFailure` | Canceled or errored turn | `idle` (no completion chime) |
+| `SessionEnd` | Session closed | Remove session |
 
-Deployment must include `wifi-common.sh`, `wifi-ap.sh`, `wifi-client.sh`,
-`wifi-off.sh` and `arp-keepalive.sh` alongside the binary. See the
-[device stability review](docs/device-review.md) for fixes, regression tests
-and hardware verification limits.
+Aggregate priority: `alert` > `working` > `sleeping`.
 
-## 🖥 Desktop features
+---
 
-- **🎬 Custom GIF characters** — create your own desktop pet from any
-  **GIF / PNG / JPG / WebP / MP4 / WebM** file; upload separate animations
-  per state (💤 / ⚡ / 🔔), replace anytime
-- **Custom Live2D models** — drop any Cubism 4 model into
-  `~/.dutyon/live2d/` and it appears in the menu
-- **Multi-IDE** — monitors any number of **Trae** / Qoder / Cursor / Codex / Claude Code /
-  OpenCode instances (6 tools, each with native hook integration)
-- **Per-project status bar** — every project listed under the pet; click a
-  project to focus its IDE window
-- **Mini mode** — shrinks to a 130×210 corner buddy
-- **True click-through** — interactive only over the character and menus
-- **Hi-DPI** — 2x supersampled rendering, crisp edges
-- **8 languages** — auto-follows the OS locale
-- **Autostart** — one-toggle login launch
-- **Tray controls** — right-click the tray icon to show/hide the pet, move it
-  to the center of its screen's work area, or exit; left-click restores it
+## Build from Source
 
-## Memory footprint, measured
+### Desktop (Windows)
 
-| Version | Processes | Working set (sum) | Private memory (sum) |
-|---------|-----------|-------------------|----------------------|
-| 1.x (WebView) | duty-on.exe (~70 MB) + 6 × WebView2 browser processes (~396 MB) | ~465 MB | ~195 MB |
-| **2.0 (native C++)** | **one dutyon-pet.exe, nothing hidden** | **~116 MB** | **~114 MB** |
+Place the [Live2D Cubism Native SDK](https://www.live2d.com/sdk/download/native/) at `device/third_party/CubismNativeSdk/` (not redistributed due to license terms) and see [device/README.md](device/README.md) for full prerequisites.
 
-> 2.0 drops WebView2 entirely (GLFW + OpenGL native rendering): one process
-> in Task Manager, what you see is what it costs.
-
-## Install (desktop)
-
-### Download (recommended)
-
-Grab the installer from the [official download page](https://dutyon.megrezsoft.com) and run it.
-If you download the **`.zip`**, extract it first and run the NSIS installer inside. Upgrading from 1.x? The
-installer reuses your `~/.dutyon` config, GIF characters and models.
-
-### Build from source
-
-```bash
+```powershell
 git clone -b v2.0-dev https://github.com/marine841023/duty-on.git
 cd duty-on/device
 cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release --target dutyon-pet
-# NSIS installer: powershell ../tools/build-package.ps1
+cmake --build build --config Release --target dutyon-pet --parallel 4
+
+# Build NSIS installer, distribution ZIP, and OTA update ZIP into tools/dist/
+cd ..
+powershell -File tools/build-package.ps1
 ```
 
-Requires the [Live2D Cubism Native SDK](https://www.live2d.com/sdk/download/native/)
-placed at `device/third_party/CubismNativeSdk/` (not redistributed in this
-repo for license reasons), and GLEW 2.2.0 at `device/third_party/deps/glew-2.2.0/`.
-See [device build prerequisites](device/README.md) for the remaining dependencies.
+### Hardware Device (ARM64 Cross-Compile)
 
-The executable is `device/build/Release/dutyon-pet.exe`. From the repository
-root, run `powershell -File tools/build-package.ps1` to create the installer,
-distribution ZIP and update ZIP in **`tools/dist/`**. Packages include the Hook
-scripts required by automatic installation.
-
-### Enable IDE hooks
-
-On startup the pet automatically installs or refreshes its Hook definitions
-for detected IDE configuration directories. To repair them manually,
-right-click the pet → **安装 Hook 集成**. Restart your IDE or start a new AI
-session, and enable hooks in the IDE if required.
-
-Codex reads `$CODEX_HOME/hooks.json` (defaults to `~/.codex/hooks.json`). After
-installing or upgrading, review and trust the changed definitions in Codex CLI's
-`/hooks`; enable hooks if `features.hooks = false` was set. An installed entry
-does not confirm trust or delivery. Start the pet with the same `CODEX_HOME` as
-Codex. Session activity comes from local hook events; a running process alone
-does not establish activity. See the [Hook review](docs/hook-review.md) for details.
-
-Claude Code (CLI, desktop app and IDE extensions) reads hooks from
-`~/.claude/settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json` when that is
-set; the pet merges its entries there and leaves your other settings alone.
-Sessions already running pick the hooks up after a restart. Pressing Esc fires
-no hook, so an interrupted turn shows as busy until Claude Code's idle
-notification about a minute later.
-
-## How it works
-
-```
-┌─────────────────────────────────────────────┐
-│  dutyon-pet.exe (single native C++ process) │
-│  ┌─────────────────────────────┬───────────┐│
-│  │ Desktop: GLFW + OpenGL      │ Device:   ││
-│  │ Live2D/GIF · ImGui menus    │ DRM/GBM   ││
-│  │ States: 💤 / ⚡ / 🔔        │ GLES3     ││
-│  ├─────────────────────────────┴───────────┤│
-│  │ Embedded backend: state machine · HTTP  ││
-│  │ server · IDE scanner + hooks · metrics  ││
-│  └────────────┬───────────────┬────────────┘│
-└───────────────┼───────────────┼─────────────┘
-                │ /hook         │ /api/status polling (Wi-Fi)
-   ┌────┬────┬──┴──┬────┬────┐ ┌─────────────┐
-   │Trae│Qoder│Cursor│Codex│OC │ │ 📟 device   │
-   └────┴────┴──────┴────┴───┘ └─────────────┘
+```bash
+# Requires tools/cross/ (Arm GNU 13.2) and device/sysroot/
+cmake -G Ninja -S device -B device/build-cross \
+  -DCMAKE_TOOLCHAIN_FILE=device/cmake/aarch64-toolchain.cmake \
+  -DCMAKE_BUILD_TYPE=Release -DCPR_ENABLE_SSL=OFF
+cmake --build device/build-cross -j
+powershell .userdata/deploy-cross.ps1
 ```
 
-| Hook event | When | Pet state |
-|---|---|---|
-| `SessionStart` | IDE session created | project online (idle) |
-| `UserPromptSubmit` | user sends a message | → working |
-| `PreToolUse` / `PostToolUse` | AI tool runs / finishes | → working |
-| `Notification` | confirmation needed | → alert |
-| `Stop` | Current agent completed; active children remain tracked | → idle when all agents finish |
-| `PermissionResolved` | OpenCode permission/question answered | Clears only the matching request |
-| `PermissionRequest` / `request_user_input` tool | Codex awaits permission / input | → alert |
-| `Interrupt` | Codex turn interrupted | → idle |
-| `SessionEnd` | session ended | remove session |
+### Tests
 
-Codex model, subagent and compaction events keep an active session busy.
-`SessionStart` with `source=compact` preserves activity.
+```powershell
+# C++ backend & hooks installer tests
+cmake -S device/tests -B device/build/backend-tests -G "Visual Studio 17 2022" -A x64
+cmake --build device/build/backend-tests --config Release --parallel 4
+ctest --test-dir device/build/backend-tests -C Release --output-on-failure
 
-Aggregate priority: alert > working > sleeping.
+# Hook bridge tests
+node hooks/tests/bridge.test.cjs
+node hooks/tests/opencode.test.cjs
 
-## Tech stack
+# Cloud server Go tests
+cd server; go test ./...
+```
 
-C++17 single-process (desktop + device share the core) · GLFW · OpenGL ·
-Dear ImGui (FreeType) · DRM/GBM + GLES3 (device) · Live2D Cubism Native SDK ·
-cpp-httplib · nlohmann/json · cpr · Trae / Qoder / Cursor / Codex / OpenCode / Claude Code hooks
+---
 
-## Roadmap
+## Measured Memory Footprint
 
-- [ ] Per-project alert sounds
-- [ ] More IDE integrations (the hook protocol is a plain HTTP POST — PRs welcome)
-- [ ] Community model gallery
+| Version | Processes | Working Set (sum) | Private Memory (sum) |
+|---|---|---|---|
+| 1.x (WebView2) | `duty-on.exe` + 6 WebView2 processes | ~465 MB | ~195 MB |
+| **2.0 (native C++17)** | **single `dutyon-pet.exe`, nothing hidden** | **~116 MB** | **~114 MB** |
 
-## Contributing
+---
 
-Issues and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+## Contributing & License
 
-## License & credits
-
-Code: [MIT](LICENSE). Bundled Live2D runtime and sample models are © Live2D
-Inc. and used under their respective licenses — see [NOTICE](NOTICE).
-
-## Cloud service
-
-The Linux + Docker cloud service is live at [dutyon.megrezsoft.com](https://dutyon.megrezsoft.com), providing installer downloads, OTA, accounts and private content management. Official builds use this HTTPS address by default. See [deployment and API guide](server/README.md). The web cloud space manages characters per state (animation + sound) with two-way sync; image-to-character generation and voice cloning have a flow preview there (demo data, generation backend in progress).
+- Issues and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+- Source code: [MIT](LICENSE). Bundled Live2D runtime and sample models are © Live2D Inc. and used under their respective licenses — see [NOTICE](NOTICE).
