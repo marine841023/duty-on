@@ -29,6 +29,7 @@ static const Entry kEntries[] = {
     {"state.working",      "忙碌中",      "忙碌中",      "Working",                 "作業中",       "작업 중",    "Occupé",                   "Beschäftigt",       "Ocupado"},
     {"state.alert",        "需要确认!",   "需要確認!",   "Confirmation needed!",    "確認が必要!",  "확인 필요!",  "Confirmation requise !",   "Bestätigung nötig!","¡Confirmación necesaria!"},
     {"status.waiting",     "等待 IDE 连接...", "等待 IDE 連接...", "Waiting for IDE...", "IDE接続待ち...", "IDE 연결 대기 중...", "En attente d'un IDE...", "Warte auf IDE-Verbindung...", "Esperando conexión IDE..."},
+    {"status.completed",   "已完成",      "已完成",      "Completed",               "完了",         "완료",       "Terminé",                  "Abgeschlossen",      "Completado"},
     {"status.busy",        "忙碌",        "忙碌",        "Busy",                    "忙しい",       "작업 중",    "Occupé",                   "Beschäftigt",       "Ocupado"},
     {"status.idle",        "空闲",        "空閒",        "Idle",                    "待機",         "대기",       "Inactif",                  "Inaktiv",           "Inactivo"},
     {"status.confirmationNeeded", "需要确认", "需要確認", "Confirmation needed",    "確認が必要",   "확인 필요",  "Confirmation requise",     "Bestätigung nötig", "Confirmación necesaria"},

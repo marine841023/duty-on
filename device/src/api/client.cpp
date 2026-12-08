@@ -28,6 +28,8 @@ static std::optional<PetStatus> FetchStatus(cpr::Session& session, int* http_cod
         PetStatus s;
         s.overall_state = j.value("overallState", "sleeping");
         s.alert_seq = j.value("alertSeq", uint64_t{0});
+        if (auto seq = j.find("completionSeq"); seq != j.end() && seq->is_number_unsigned())
+            s.completion_seq = seq->get<uint64_t>();
         s.active_character = j.value("activeCharacter", std::string{});
         s.device_mode = j.value("deviceMode", "multi");
         s.frame_source = j.value("frameSource", std::string{});

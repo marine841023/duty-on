@@ -20,6 +20,7 @@ constexpr const char* kHost = "127.0.0.1";
 constexpr uint16_t kDiscoveryPort = 17522;
 
 // ===== 状态超时（毫秒）=====
+constexpr uint64_t kCompletedDisplayMs = 30 * 1000;
 // Working 会话静默这么久后降为 Idle。必须宽松：Qoder 的 ask-user 对话框
 // （完全不发 hook 事件）会让会话合法地静默几分钟。
 constexpr uint64_t kWorkingTimeout = 3 * 60 * 1000;
@@ -98,6 +99,21 @@ inline const char* const kClaudeHookEvents[] = {
     "PostCompact", "Stop", "StopFailure", "SessionEnd",
 };
 constexpr int kClaudeHookEventsCount = sizeof(kClaudeHookEvents) / sizeof(kClaudeHookEvents[0]);
+
+// 写入 ~/.gemini/config/hooks.json 的事件（Antigravity App / CLI / IDE 共用）。
+// 顶层按具名 hook（"dutyon"）组织：SessionStart / PreInvocation / PostInvocation / Stop
+// 为扁平 handler 列表；PreToolUse / PostToolUse 为带 matcher:"*" 的分组列表。
+// 桥接脚本将 camelCase 载荷归一化为状态机规范名，并在 stdout 回写合法 JSON。
+inline const char* const kAntigravityFlatHookEvents[] = {
+    "SessionStart", "PreInvocation", "PostInvocation", "Stop",
+};
+constexpr int kAntigravityFlatHookEventsCount =
+    sizeof(kAntigravityFlatHookEvents) / sizeof(kAntigravityFlatHookEvents[0]);
+inline const char* const kAntigravityToolHookEvents[] = {
+    "PreToolUse", "PostToolUse",
+};
+constexpr int kAntigravityToolHookEventsCount =
+    sizeof(kAntigravityToolHookEvents) / sizeof(kAntigravityToolHookEvents[0]);
 
 // OpenCode 插件目录（~/.config/opencode/plugins，无配置式 hook）
 constexpr const char* kOpencodePluginSubdir = ".config/opencode/plugins";

@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // 跨 IDE 实例的 AI 会话状态机，独立跟踪每个代理和确认请求。
 //
-// 会话生命周期（SessionStatus = Idle + 4 个活跃变体）：
+// 会话生命周期（SessionStatus = Idle、Completed 和 4 个活跃变体）：
 //   SessionStart                       -> Idle
 //   UserPromptSubmit                   -> Thinking
 //   PreToolUse（非 ask-user）          -> ToolUse
@@ -11,7 +11,7 @@
 //   PostToolUseFailure                 -> Thinking（工具失败 -> 代理据错继续）
 //   PreToolUse(AskUserQuestion)        -> ConfirmationNeeded；其 PostToolUse -> Thinking
 //   Notification（确认类）             -> ConfirmationNeeded
-//   Notification（完成类）/ Stop       -> Idle
+//   Notification（完成类）/ Stop       -> Completed，30 秒后 Idle
 //   SessionEnd（会话结束，权威收尾）   -> 删除会话
 //   SubagentStart/SubagentStop          -> 更新对应子代理，不清理兄弟状态
 //   PermissionResolved                 -> 仅清理对应确认请求
@@ -46,7 +46,7 @@
 namespace dutyon::backend {
 
 enum class PetState { Sleeping, Working, Alert };
-enum class SessionStatus { Idle, Working, ConfirmationNeeded, Thinking, ToolUse };
+enum class SessionStatus { Idle, Working, ConfirmationNeeded, Thinking, ToolUse, Completed };
 
 inline const char* petStateStr(PetState s) {
     switch (s) {
@@ -60,6 +60,7 @@ inline const char* petStateStr(PetState s) {
 inline const char* sessionStatusStr(SessionStatus s) {
     switch (s) {
         case SessionStatus::Idle: return "idle";
+        case SessionStatus::Completed: return "completed";
         case SessionStatus::Working: return "working";
         case SessionStatus::ConfirmationNeeded: return "confirmation-needed";
         case SessionStatus::Thinking: return "thinking";
@@ -116,6 +117,7 @@ public:
     void resetAllToIdle();
 
     // ---- 定时器（30s 清理 / 60s alert 重提醒）----
+    void expireCompletedSessions();
     void cleanupStaleSessions();
     void checkAndRemindAlert();
 
@@ -140,6 +142,7 @@ private:
         std::optional<std::string> tool_key;
         std::string message;
         bool asynchronous = false; // Tool returning means the question was shown, not answered.
+        enum class TraeQuestion { None, Waiting, Deferred } trae_question = TraeQuestion::None;
     };
     struct Actor {
         SessionStatus status = SessionStatus::Idle;
@@ -158,6 +161,7 @@ private:
         std::string project_name;
         std::optional<IdeKind> ide;
         SessionStatus status = SessionStatus::Idle;
+        uint64_t completed_until = 0;
         std::string last_event;
         uint64_t last_event_time = 0;
         std::optional<std::string> alert_message;
@@ -199,6 +203,7 @@ private:
     PetState overall_state_ = PetState::Sleeping;
     uint64_t last_alert_time_ = 0;
     uint64_t alert_seq_ = 0; // 新确认和定时重提醒均递增，供 PC/设备可靠消费
+    uint64_t completion_seq_ = 0; // 独立于全局状态，保留两次快照间的完成次数
     bool has_confirmation_ = false; // 任一会话 confirmation-needed（recompute 维护）
     int alert_rounds_ = 0;      // 本轮 alert 已播放的提醒轮数（首轮流=1）
     bool alert_suppressed_ = false; // 达 kAlertMaxRounds 仍无响应：抑制 alert 回落 working

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <utility>
 
@@ -88,6 +89,12 @@ void logFailure(HRESULT hr) {
 }  // namespace
 
 struct WindowsAudioPlayer::Impl {
+    struct Clip {
+        std::string path;
+        std::string endpoint;
+        uint64_t repeats;
+    };
+    std::deque<Clip> pending;
     HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     ComPtr<IMMDeviceEnumerator> devices;
     ComPtr<IMFMediaSession> session;
@@ -176,7 +183,7 @@ std::vector<WindowsAudioPlayer::Output> WindowsAudioPlayer::outputs() const {
 }
 
 void WindowsAudioPlayer::play(const std::string& path, const std::string& endpoint_id) {
-    stop();
+    impl_->stop();
     if (!impl_->mf_started || path.empty()) return;
     const auto endpoint = std::filesystem::u8path(endpoint_id).wstring();
     if (!endpoint.empty()) {
@@ -200,11 +207,18 @@ void WindowsAudioPlayer::play(const std::string& path, const std::string& endpoi
         FAILED(hr = MFCreateMediaSession(nullptr, &impl_->session)) ||
         FAILED(hr = impl_->session->SetTopology(0, topology.Get()))) {
         logFailure(hr);
-        stop();
+        impl_->stop();
     }
 }
 
-void WindowsAudioPlayer::stop() { impl_->stop(); }
+void WindowsAudioPlayer::enqueue(const std::string& path, const std::string& endpoint_id, uint64_t repeats) {
+    if (!path.empty() && repeats > 0) impl_->pending.push_back({path, endpoint_id, repeats});
+}
+
+void WindowsAudioPlayer::stop() {
+    impl_->pending.clear();
+    impl_->stop();
+}
 
 void WindowsAudioPlayer::tick() {
     while (impl_->session) {
@@ -232,7 +246,12 @@ void WindowsAudioPlayer::tick() {
             }
         }
         if (FAILED(hr)) logFailure(hr);
-        if (FAILED(hr) || type == MESessionEnded) stop();
+        if (FAILED(hr) || type == MESessionEnded) impl_->stop();
+    }
+    if (!impl_->session && !impl_->pending.empty()) {
+        auto& clip = impl_->pending.front();
+        play(clip.path, clip.endpoint);
+        if (!impl_->session || --clip.repeats == 0) impl_->pending.pop_front();
     }
 }
 

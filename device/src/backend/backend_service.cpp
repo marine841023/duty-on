@@ -175,6 +175,7 @@ void BackendService::runTimers() {
     while (run_) {
         for (int i = 0; i < 60 && run_; i++) {  // 60 × 500ms = 30s
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            sm_.expireCompletedSessions();
         }
         if (!run_) break;
         tick++;

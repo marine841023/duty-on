@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,6 +21,7 @@ public:
     std::vector<Output> outputs() const;
     void setVolume(int percent);
     void play(const std::string& path, const std::string& endpoint_id);
+    void enqueue(const std::string& path, const std::string& endpoint_id, uint64_t repeats);
     void stop();
     void tick();
 

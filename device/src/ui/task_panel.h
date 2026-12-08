@@ -48,11 +48,12 @@ public:
 
     TaskScreenLayout screenLayout(const std::string& mode, int screen_w, int screen_h,
                                   int session_count, float voice_height = 0.0f,
-                                  bool responsive = false) const;
+                                  bool responsive = false, bool show_metrics = false) const;
     void renderScreen(const PetStatus& status, const std::string& mode,
                       int screen_w, int screen_h, const TaskScreenLayout& layout,
                       double clock_epoch = 0.0, int utc_offset_min = 0,
-                      bool show_clock = true, bool show_tasks = true);
+                      bool show_clock = true, bool show_tasks = true,
+                      const SysMetrics* header_metrics = nullptr);
 
     // ---- 正常画面 ----
 
@@ -60,6 +61,7 @@ public:
     // sleeping/working/alert，决定光的颜色和呼吸节奏
     void renderBackdrop(const std::string& overall_state, int screen_w, int screen_h, int vx,
                         int vy, int vw, int vh, bool use_current_viewport = false);
+    void pushSecondaryMetrics(const SysMetrics& metrics);
     void renderSecondaryMetrics(const SysMetrics* metrics, SecondaryMetrics detail,
                                 int screen_w, int screen_h, bool bottom);
 
@@ -72,7 +74,7 @@ public:
     // hms = "HH:MM:SS"；date/weekday 可为空
     void renderHeader(const std::string& hms, const std::string& date, const std::string& weekday,
                       bool large, bool landscape, int screen_w, int screen_h, int region_x = 0,
-                      int region_w = -1);
+                      int region_w = -1, const SysMetrics* metrics = nullptr);
 
     // 任务牌占用高度（竖屏多任务模式动态分屏）；0 个任务按 1 行算
     static float heightForSessions(int session_count,

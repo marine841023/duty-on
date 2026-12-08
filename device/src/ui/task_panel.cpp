@@ -12,6 +12,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -71,6 +72,13 @@ const char* kShapeFrag =
     "  float a = 1.0 - smoothstep(-u_soft, u_soft, d);\n"
     "  gl_FragColor = vec4(col.rgb, col.a * a);\n"
     "}\n";
+
+const char* kTrendFrag =
+    "#ifdef GL_ES\n"
+    "precision mediump float;\n"
+    "#endif\n"
+    "uniform vec4 u_color;\n"
+    "void main() { gl_FragColor = u_color; }\n";
 
 // 舞台光：椭圆径向衰减 + 抖动（8bit 屏上大面积暗渐变不加抖动会出色带）
 const char* kGlowFrag =
@@ -173,6 +181,7 @@ StatusStyle styleFor(const std::string& status) {
     if (status == "thinking") return {kThinking, "status.thinking", 2};
     if (status == "tool-use") return {kTool, "status.toolUse", 3};
     if (status == "confirmation-needed") return {kCoral, "status.confirmationNeeded", 4};
+    if (status == "completed") return {rgb(0x70CA94), "status.completed", 5};
     return {kIdle, "status.idle", 0};
 }
 
@@ -185,6 +194,7 @@ IdeTag ideTag(const std::string& ide) {
     if (ide == "cursor") return {'C', rgb(0x8FE8D8)};
     if (ide == "codex") return {'X', rgb(0xFFC880)};
     if (ide == "claude") return {'A', rgb(0xF09A7C)};
+    if (ide == "antigravity") return {'G', rgb(0x7CE89E)};
     if (ide == "opencode") return {'O', rgb(0xFF9FB5)};
     return {'T', rgb(0x9DB9FF)};
 }
@@ -224,6 +234,50 @@ float screenScale(int screen_w, int screen_h) {
     return std::max(1, std::min(screen_w, screen_h)) / 480.0f;
 }
 
+std::string percent(float value) {
+    return std::to_string((int)std::lround(std::clamp(value, 0.f, 100.f))) + "%";
+}
+
+std::string usage(unsigned long long used, unsigned long long total) {
+    return total ? percent((float)(100.0 * used / total)) : "—";
+}
+
+constexpr float kMeterGap = 6.f;
+constexpr float kMeterCardHeight = 58.f;
+constexpr float kMeterGridHeight = 2.f * kMeterCardHeight + kMeterGap;
+constexpr float kMeterGridWidth = 158.f;
+constexpr float kPortraitMeterGridWidth = 196.f;
+constexpr float kMeterGridSpace = kMeterGridHeight + 12.f;
+constexpr float kPortraitMeterTop = 14.f;
+constexpr float kPortraitMeterHeader = kPortraitMeterTop + kMeterGridHeight + 12.f;
+constexpr int kTrendSamples = 64;
+constexpr Color kCpuColor = rgb(0xF8BF61), kRamColor = rgb(0x5DDBC5), kGpuColor = rgb(0xB6AAFF);
+constexpr Color kDownloadColor = rgb(0x91CFFF), kUploadColor = rgb(0xFAB779);
+
+bool metersBesideClock(bool large_clock, float region_width) {
+    return region_width >= (large_clock ? 408.f : 348.f);
+}
+
+std::string compactNetworkRate(unsigned long long bytes_per_second) {
+    double rate = static_cast<double>(bytes_per_second);
+    constexpr char units[] = "BKMGTPE";
+    size_t unit = 0;
+    while (rate >= 1023.5 && unit + 1 < sizeof(units) - 1) {
+        rate /= 1024.0;
+        ++unit;
+    }
+    char text[32];
+    const std::string suffix = unit == 0 ? "B/s" : std::string(1, units[unit]) + "B/s";
+    std::snprintf(text, sizeof(text), rate >= 10.0 || unit == 0 ? "%.0f%s" : "%.1f%s",
+                  rate, suffix.c_str());
+    return text;
+}
+
+float networkMeterFill(unsigned long long bytes_per_second) {
+    // A fixed logarithmic scale keeps both idle and fast connections readable.
+    return std::min(1.0, std::log2(1.0 + bytes_per_second / 1024.0) / 20.0);
+}
+
 }  // namespace
 
 struct TaskPanel::Impl {
@@ -231,6 +285,11 @@ struct TaskPanel::Impl {
     TextRenderer clock_font;    // 时钟数字
     Color ink = rgb(0xD49E52);  // 主题色（setClockColor）
     GLuint shape_prog = 0, glow_prog = 0;
+    GLuint trend_prog = 0;
+    bool trend_program_tried = false;
+    std::array<std::array<float, 5>, kTrendSamples> trend_samples{};
+    int trend_next = 0;
+    int trend_count = 0;
     bool programs_tried = false;
     float sw = 1.0f, sh = 1.0f;
     int pixel_w = 1, pixel_h = 1;
@@ -296,6 +355,37 @@ struct TaskPanel::Impl {
     }
     void fill(float x0, float y0, float x1, float y1, float radius, Color c) {
         shape(x0, y0, x1, y1, radius, c, c);
+    }
+    float trendSample(int index, int metric) const {
+        return trend_samples[(trend_next + kTrendSamples - trend_count + index) % kTrendSamples][metric];
+    }
+    void trendLine(int metric, float maximum, float x, float y, float width, float height,
+                   float thickness, Color color) {
+        if (trend_count < 2) return;
+        if (!trend_program_tried) {
+            trend_program_tried = true;
+            trend_prog = linkProgram(kShapeVert, kTrendFrag);
+        }
+        if (!trend_prog) return;
+        std::array<float, kTrendSamples * 4> vertices{};
+        const float step = width / (kTrendSamples - 1);
+        for (int i = 0; i < trend_count; ++i) {
+            const float px = x + width - (trend_count - 1 - i) * step;
+            const float py = y + std::clamp(trendSample(i, metric) / maximum, 0.f, 1.f) * height;
+            vertices[4 * i] = vertices[4 * i + 2] = px;
+            vertices[4 * i + 1] = py - thickness * 0.5f;
+            vertices[4 * i + 3] = py + thickness * 0.5f;
+        }
+        glUseProgram(trend_prog);
+        glUniform2f(glGetUniformLocation(trend_prog, "u_screen"), sw, sh);
+        glUniform2f(glGetUniformLocation(trend_prog, "u_center"), 0.f, 0.f);
+        glUniform2f(glGetUniformLocation(trend_prog, "u_ext"), 1.f, 1.f);
+        glUniform4f(glGetUniformLocation(trend_prog, "u_color"), color.r, color.g, color.b, color.a);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, vertices.data());
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 2 * trend_count);
+        glDisableVertexAttribArray(0);
+        glUseProgram(0);
     }
     void circle(float cx, float cy, float r, Color c) {
         shape(cx - r, cy - r, cx + r, cy + r, r, c, c);
@@ -388,6 +478,9 @@ struct TaskPanel::Impl {
                            withAlpha(c, 0.18f + 0.82f * k * k));
                 }
                 break;
+            case 5:  // 已完成：常亮绿灯
+                circle(cx, cy, 6.f, c);
+                break;
             default: {  // 需要确认：深色圆里一个感叹号（画在珊瑚底上）
                 circle(cx, cy, 13.f, kCoralInk);
                 fill(cx - 1.8f, cy - 2.f, cx + 1.8f, cy + 7.5f, 1.8f, kCoral);
@@ -445,12 +538,12 @@ struct TaskPanel::Impl {
         putMid(text, letter, tx + (tag_w - text.measureWidth(letter, 16.f)) * 0.5f, cy, 16.f, tc);
     }
 
-    // 最要紧的一个会话：待确认 > 进行中；全空闲返回 -1
+    // 最要紧的一个会话：待确认 > 进行中 > 已完成；全空闲返回 -1
     static int focusIndex(const PetStatus& status) {
         int best = -1, best_rank = 0;
         for (int i = 0; i < (int)status.sessions.size(); ++i) {
             const std::string& s = status.sessions[i].status;
-            const int rank = s == "confirmation-needed" ? 2 : s == "idle" ? 0 : 1;
+            const int rank = s == "confirmation-needed" ? 3 : s == "idle" ? 0 : s == "completed" ? 1 : 2;
             if (rank > best_rank) {
                 best = i;
                 best_rank = rank;
@@ -489,6 +582,7 @@ TaskPanel::TaskPanel() : impl_(new Impl) {}
 TaskPanel::~TaskPanel() {
     if (impl_->shape_prog) glDeleteProgram(impl_->shape_prog);
     if (impl_->glow_prog) glDeleteProgram(impl_->glow_prog);
+    if (impl_->trend_prog) glDeleteProgram(impl_->trend_prog);
     delete impl_;
 }
 
@@ -518,7 +612,7 @@ void TaskPanel::setClockColor(const std::string& name) {
 
 TaskScreenLayout TaskPanel::screenLayout(const std::string& mode, int screen_w,
                                          int screen_h, int session_count,
-                                         float voice_height, bool responsive) const {
+                                         float voice_height, bool responsive, bool show_metrics) const {
     TaskScreenLayout layout;
     layout.landscape = screen_w >= screen_h;
     layout.character_w = layout.landscape ? screen_h : screen_w;
@@ -526,7 +620,7 @@ TaskScreenLayout TaskPanel::screenLayout(const std::string& mode, int screen_w,
         const float scale = screenScale(screen_w, screen_h);
         float min_info = 260.f;
         if (mode == "single" || mode == "multi") {
-            for (const char* state : {"confirmation-needed", "thinking", "tool-use", "working", "idle"})
+            for (const char* state : {"confirmation-needed", "thinking", "tool-use", "working", "completed", "idle"})
                 min_info = std::max(min_info, 154.f + impl_->text.measureWidth(I18n::t(styleFor(state).i18n_key), kStatusSize));
         }
         const int character_w = std::min(screen_h, screen_w - (int)std::ceil(min_info * scale));
@@ -539,19 +633,25 @@ TaskScreenLayout TaskPanel::screenLayout(const std::string& mode, int screen_w,
     const bool large_clock = mode != "multi" && mode != "voice";
     const float panel_height = mode == "voice" ? voice_height
         : mode == "multi" ? heightForSessions(session_count, screen_w, screen_h) : 0.0f;
-    if (!layout.landscape && (mode == "multi" || mode == "voice")) {
+    const float scale = screenScale(screen_w, screen_h);
+    const bool meters_beside = show_metrics &&
+        metersBesideClock(large_clock, std::lround(layout.region_w / scale));
+    const float meter_space = show_metrics && !meters_beside ? kMeterGridSpace * scale : 0.f;
+    if (!layout.landscape && !large_clock) {
         layout.character_y = (int)panel_height;
-        layout.character_h = std::max(1, screen_h - layout.character_y -
-            (int)headerHeight(false, false, screen_w, screen_h));
+        const float header = meters_beside ? kPortraitMeterHeader * scale
+            : headerHeight(false, false, screen_w, screen_h) + meter_space;
+        layout.character_h = std::max(1, screen_h - layout.character_y - (int)std::ceil(header));
     }
-    if (responsive && !layout.landscape && large_clock && screen_w * 5 > screen_h * 4) {
-        const float scale = screenScale(screen_w, screen_h);
-        layout.character_y = (int)(64.f * scale); // room for the date below the pet
-        layout.character_h = std::max(1, screen_h - layout.character_y -
-            (int)((mode == "single" ? 232.f : 170.f) * scale));
+    if (responsive && !layout.landscape && large_clock && (show_metrics || screen_w * 5 > screen_h * 4)) {
+        // The large clock keeps its date below the pet only without the side-by-side header.
+        layout.character_y = (int)((meters_beside ? (mode == "single" ? 180.f : 0.f) : 64.f) * scale);
+        const float header = meters_beside ? kHeaderLargeHeight * scale
+            : (mode == "single" ? 232.f : 170.f) * scale + meter_space;
+        layout.character_h = std::max(1, screen_h - layout.character_y - (int)std::ceil(header));
     }
     layout.panel_top = layout.landscape
-        ? screen_h - headerHeight(large_clock, true, screen_w, screen_h)
+        ? screen_h - headerHeight(large_clock, true, screen_w, screen_h) - meter_space
         : mode == "single" ? headerHeight(true, false, screen_w, screen_h) : panel_height;
     return layout;
 }
@@ -559,7 +659,7 @@ TaskScreenLayout TaskPanel::screenLayout(const std::string& mode, int screen_w,
 void TaskPanel::renderScreen(const PetStatus& status, const std::string& mode,
                              int screen_w, int screen_h, const TaskScreenLayout& layout,
                              double clock_epoch, int utc_offset_min,
-                             bool show_clock, bool show_tasks) {
+                             bool show_clock, bool show_tasks, const SysMetrics* header_metrics) {
     if (show_tasks && mode != "frame" && status.overall_state == "alert")
         renderAlertEdge(screen_w, screen_h);
     if (show_tasks && mode == "multi")
@@ -589,7 +689,7 @@ void TaskPanel::renderScreen(const PetStatus& status, const std::string& mode,
                   calendar.tm_mon + 1, calendar.tm_mday);
     std::snprintf(weekday_text, sizeof(weekday_text), "星期%s", weekdays[calendar.tm_wday]);
     renderHeader(time_text, date_text, weekday_text, mode != "multi" && mode != "voice",
-                 layout.landscape, screen_w, screen_h, layout.region_x, layout.region_w);
+                 layout.landscape, screen_w, screen_h, layout.region_x, layout.region_w, header_metrics);
 }
 
 // ---------------------------------------------------------------------------
@@ -624,69 +724,75 @@ void TaskPanel::renderBackdrop(const std::string& overall_state, int screen_w, i
             vh * 0.085f / p->scale, withAlpha(c, level * k * 1.5f));
 }
 
+void TaskPanel::pushSecondaryMetrics(const SysMetrics& metrics) {
+    auto* p = impl_;
+    p->trend_samples[p->trend_next] = {
+        metrics.cpu_usage,
+        metrics.mem_total ? static_cast<float>(100.0 * metrics.mem_used / metrics.mem_total) : 0.f,
+        metrics.gpu_usage,
+        static_cast<float>(metrics.net_rx_rate),
+        static_cast<float>(metrics.net_tx_rate),
+    };
+    p->trend_next = (p->trend_next + 1) % kTrendSamples;
+    p->trend_count = std::min(p->trend_count + 1, kTrendSamples);
+}
+
 void TaskPanel::renderSecondaryMetrics(const SysMetrics* metrics, SecondaryMetrics detail,
                                        int screen_w, int screen_h, bool bottom) {
     auto* p = impl_;
     if (detail == SecondaryMetrics::Hidden || !p->text.isLoaded() || screen_w <= 0 || screen_h <= 0)
         return;
-    // Scale from the full height of a side panel, or from the width of a bottom panel.
     const float unit = bottom ? std::min(screen_w / 720.f, screen_h / 160.f) : screen_h / 480.f;
     p->begin(screen_w, screen_h);
     const float s = unit / p->scale;
-    auto percent = [](float value) { return std::to_string((int)std::lround(std::clamp(value, 0.f, 100.f))) + "%"; };
-    auto usage = [&](unsigned long long used, unsigned long long total) {
-        return total ? percent((float)(100.0 * used / total)) : std::string("—");
+    const int columns = bottom || detail == SecondaryMetrics::Full ? 2 : 1;
+    const int rows = 4 / columns;
+    const float gap = 10.f * s;
+    const float grid_w = std::min(p->sw - 20.f * s, (columns == 1 ? 320.f : 600.f) * s);
+    const float w = (grid_w - (columns - 1) * gap) / columns;
+    const float h = std::min((columns == 1 ? 90.f : 118.f) * s,
+                             (p->sh - 20.f * s - (rows - 1) * gap) / rows);
+    const float grid_h = rows * h + (rows - 1) * gap;
+    const float inset = 10.f * s;
+    const float room = w - 2.f * inset;
+    if (room <= 0.f || h < 42.f * s) return;
+
+    struct Reading { const char* label; std::string value; Color color; bool valid; };
+    const Reading readings[] = {
+        {I18n::t("monitor.cpu"), metrics ? percent(metrics->cpu_usage) : "—", kCpuColor, metrics != nullptr},
+        {I18n::t("monitor.ram"), metrics ? usage(metrics->mem_used, metrics->mem_total) : "—",
+            kRamColor, metrics && metrics->mem_total != 0},
+        {I18n::t("monitor.gpu"), metrics && metrics->has_gpu ? percent(metrics->gpu_usage) : "—",
+            kGpuColor, metrics && metrics->has_gpu},
+        {I18n::t("monitor.net"), metrics ? "↓ " + compactNetworkRate(metrics->net_rx_rate) +
+            "  ↑ " + compactNetworkRate(metrics->net_tx_rate) : "—", kDownloadColor, metrics != nullptr},
     };
-    auto rate = [](unsigned long long value) {
-        char text[32];
-        if (value >= (1ULL << 30)) std::snprintf(text, sizeof(text), "%.1f GB/s", value / 1073741824.0);
-        else if (value >= (1ULL << 20)) std::snprintf(text, sizeof(text), "%.1f MB/s", value / 1048576.0);
-        else std::snprintf(text, sizeof(text), "%.0f KB/s", value / 1024.0);
-        return std::string(text);
-    };
-    struct Reading { const char* label; std::string value; const char* longest = "100%"; };
-    std::vector<Reading> readings = {
-        {I18n::t("monitor.cpu"), metrics ? percent(metrics->cpu_usage) : "—"},
-        {I18n::t("monitor.ram"), metrics ? usage(metrics->mem_used, metrics->mem_total) : "—"},
-    };
-    if (detail == SecondaryMetrics::Full && metrics) {
-        if (metrics->has_gpu)
-            readings.push_back({I18n::t("monitor.gpu"), percent(metrics->gpu_usage)});
-        if (metrics->vram_total)
-            readings.push_back({I18n::t("monitor.vram"), usage(metrics->vram_used, metrics->vram_total)});
-        readings.push_back({I18n::t("secondary.download"), rate(metrics->net_rx_rate), "1024.0 MB/s"});
-        readings.push_back({I18n::t("secondary.upload"), rate(metrics->net_tx_rate), "1024.0 MB/s"});
+    float net_max = 1.f;
+    for (int i = 0; i < p->trend_count; ++i)
+        net_max = std::max({net_max, p->trendSample(i, 3), p->trendSample(i, 4)});
+
+    for (int i = 0; i < 4; ++i) {
+        const auto& reading = readings[i];
+        const float x = (p->sw - grid_w) * 0.5f + (i % columns) * (w + gap);
+        const float top = (p->sh + grid_h) * 0.5f - (i / columns) * (h + gap);
+        p->shape(x, top - h, x + w, top, 10.f * s, kTileTop, kTileBot, 1.f, kHairline);
+        const float label_room = room * (i == 3 ? 0.25f : 0.45f);
+        const float label_size = p->fit(p->text, reading.label, label_room, 17.f * s);
+        const float value_size = p->fit(p->text, reading.value, room - label_room - 4.f * s,
+                                        (i == 3 ? 15.f : 23.f) * s);
+        const float label_y = top - 16.f * s;
+        p->putMid(p->text, reading.label, x + inset, label_y, label_size, reading.color, true);
+        const float value_x = x + w - inset - p->text.measureWidth(reading.value, value_size);
+        p->putMid(p->text, reading.value, value_x, label_y, value_size, kPaper, true);
+        const float plot_y = top - h + inset;
+        const float plot_h = h - 39.f * s;
+        p->fill(x + inset, plot_y, x + w - inset, plot_y + 1.f * s, 0.f, kHairline);
+        if (reading.valid) {
+            p->trendLine(i, i == 3 ? net_max : 100.f, x + inset, plot_y, room, plot_h, 2.f * s, reading.color);
+            if (i == 3)
+                p->trendLine(4, net_max, x + inset, plot_y, room, plot_h, 2.f * s, kUploadColor);
+        }
     }
-    auto draw = [&](bool full) {
-        const int columns = full || bottom ? 2 : 1;
-        const int count = full ? (int)readings.size() : 2;
-        const int rows = (count + columns - 1) / columns;
-        const float gap = 12.f * s;
-        const float grid_w = std::min(p->sw - 28.f * s, (columns == 1 ? 320.f : 600.f) * s);
-        const float w = (grid_w - gap * (columns - 1)) / columns;
-        const float h = (bottom ? 104.f : full ? 96.f : 116.f) * s;
-        const float grid_h = rows * h + (rows - 1) * gap;
-        if (w <= 32.f * s || grid_h > p->sh - 20.f * s) return false;
-        const float room = w - 28.f * s;
-        for (int i = 0; i < count; ++i) {
-            const auto& reading = readings[i];
-            if (p->text.measureWidth(reading.label, 16.f * s) > room ||
-                p->text.measureWidth(reading.longest, 20.f * s) > room ||
-                p->text.measureWidth(reading.value, 20.f * s) > room) return false;
-        }
-        for (int i = 0; i < count; ++i) {
-            const float x = (p->sw - grid_w) * 0.5f + (i % columns) * (w + gap);
-            const float top = (p->sh + grid_h) * 0.5f - (i / columns) * (h + gap);
-            const auto& reading = readings[i];
-            p->shape(x, top - h, x + w, top, 12.f * s, kTileTop, kTileBot, 1.f, kHairline);
-            const float label = p->fit(p->text, reading.label, room, 20.f * s);
-            const float value = p->fit(p->text, reading.value, room, (full ? 32.f : 48.f) * s);
-            p->put(p->text, reading.label, x + 14.f * s, top - 12.f * s, label, kDim);
-            p->putMid(p->text, reading.value, x + 14.f * s, top - h * 0.63f, value, kPaper, true);
-        }
-        return true;
-    };
-    if (detail != SecondaryMetrics::Full || !draw(true)) draw(false);
 }
 
 // ---------------------------------------------------------------------------
@@ -701,7 +807,7 @@ float TaskPanel::headerHeight(bool large, bool landscape, int screen_w, int scre
 
 void TaskPanel::renderHeader(const std::string& hms, const std::string& date,
                              const std::string& weekday, bool large, bool landscape, int screen_w,
-                             int screen_h, int region_x, int region_w) {
+                             int screen_h, int region_x, int region_w, const SysMetrics* metrics) {
     auto* p = impl_;
     if (screen_w <= 0 || screen_h <= 0 || hms.size() < 5) return;
     p->begin(screen_w, screen_h);
@@ -727,17 +833,77 @@ void TaskPanel::renderHeader(const std::string& hms, const std::string& date,
         return df.measureWidth(hm, size) + size * 0.12f + df.measureWidth(ss, size * 0.42f);
     };
 
-    if (landscape) {
-        // 右列：时间左对齐，日期一行在下
+    // Keep the grid in the header. On tighter displays it moves below the clock as a unit.
+    const bool beside = metrics && metersBesideClock(large, region_w);
+    auto drawMeters = [&](float left, float right, float top) {
+        if (!metrics) return;
+        constexpr Color track = rgb(0x333740);
+        constexpr Color card_top = rgb(0x20232A), card_bottom = rgb(0x15171C);
+        struct Reading { const char* label; bool valid; float value; Color color; };
+        const std::array<Reading, 3> readings = {{
+            {"CPU", true, metrics->cpu_usage, kCpuColor},
+            {"RAM", metrics->mem_total != 0, metrics->mem_total
+                ? static_cast<float>(100.0 * metrics->mem_used / metrics->mem_total) : 0.f, kRamColor},
+            {"GPU", metrics->has_gpu, metrics->gpu_usage, kGpuColor},
+        }};
+        const float w = (right - left - kMeterGap) * 0.5f;
+        constexpr float inset = 7.f;
+        const float room = w - 2.f * inset;
+        if (room <= 0.f) return;
+        auto bar = [&](float x, float y, float width, float h, float fraction, Color color) {
+            p->shape(x, y, x + width, y + h, h * 0.5f, track, track);
+            const float fill = width * std::clamp(fraction, 0.f, 1.f);
+            if (fill >= 1.f)
+                p->shape(x, y, x + fill, y + h, std::min(h, fill) * 0.5f, color, color);
+        };
+        for (int i = 0; i < 4; ++i) {
+            const float x = left + (i % 2) * (w + kMeterGap);
+            const float y = top - (i / 2) * (kMeterCardHeight + kMeterGap);
+            const float bottom = y - kMeterCardHeight;
+            p->shape(x, bottom, x + w, y, 8.f, card_top, card_bottom, 1.f, track);
+            const float inner = x + inset;
+            if (i < 3) {
+                const auto& reading = readings[i];
+                p->put(p->text, reading.label, inner, y - 3.f, 15.f, reading.color, true);
+                const std::string value = reading.valid ? percent(reading.value) : "—";
+                const float size = p->fit(p->text, value, room, 25.f);
+                p->putMid(p->text, value, inner, y - 30.f, size, kPaper, true);
+                bar(inner, bottom + 6.f, room, 7.f,
+                    reading.valid ? reading.value / 100.f : 0.f, reading.color);
+            } else {
+                const auto direction = [&](const char* symbol, unsigned long long rate, Color color, float y0) {
+                    const std::string value = std::string(symbol) + compactNetworkRate(rate);
+                    p->putMid(p->text, value, inner, y0 - 9.f,
+                              p->fit(p->text, value, room, 17.f), color, true);
+                    bar(inner, y0 - 22.f, room, 5.f, networkMeterFill(rate), color);
+                };
+                direction("↓ ", metrics->net_rx_rate, kDownloadColor, y - 4.f);
+                direction("↑ ", metrics->net_tx_rate, kUploadColor, y - 30.f);
+            }
+        }
+    };
+    auto drawMetersBelow = [&](float top) {
+        drawMeters(rx0 + 16.f, rx1 - 18.f, top);
+    };
+
+    if (landscape || beside) {
+        // 横屏右列和竖屏紧凑头部：时间左对齐，日期一行在下。
         float size = large ? kClockLandscapeLargeSize : kClockLandscapeSize;
-        while (size > 28.f && timeWidth(size) > region_w - 32.f) size -= 2.f;
-        const float top = (float)screen_h - 40.f;
+        const float meter_width = landscape ? kMeterGridWidth : kPortraitMeterGridWidth;
+        const float clock_room = region_w - (beside ? meter_width + 47.f : 32.f);
+        while (size > 28.f && timeWidth(size) > clock_room) size -= 2.f;
+        const float top = (float)screen_h - (landscape ? 40.f : 24.f);
         drawTime(rx0 + 16.f, top, size);
         const std::string line = date.empty()      ? weekday
                                  : weekday.empty() ? date
                                                    : date + "  " + weekday;
-        const float dsize = p->fit(p->text, line, region_w - 32.f, 24.f);
-        p->put(p->text, line, rx0 + 18.f, top - df.lineHeight(size) - 4.f, dsize, kDim);
+        const float dsize = p->fit(p->text, line, clock_room, 24.f);
+        const float date_top = top - df.lineHeight(size) - 4.f;
+        p->put(p->text, line, rx0 + 18.f, date_top, dsize, kDim);
+        if (beside)
+            drawMeters(rx1 - 18.f - meter_width, rx1 - 18.f, screen_h - (landscape ? 24.f : kPortraitMeterTop));
+        else
+            drawMetersBelow(date_top - p->text.lineHeight(dsize) - 8.f);
     } else if (large) {
         // 单任务/相框：时间居中置顶，日期贴屏幕底（角色占满中间）
         float size = kClockLargeSize;
@@ -747,6 +913,7 @@ void TaskPanel::renderHeader(const std::string& hms, const std::string& date,
                                  : weekday.empty() ? date
                                                    : date + "  " + weekday;
         p->putCentered(p->text, line, rx0 + 20.f, rx1 - 20.f, 52.f, 26.f, kDim);
+        drawMetersBelow(screen_h - 42.f - df.lineHeight(size) - 6.f);
     } else {
         // 多任务：时间在左，星期/日期两行在右（连接图标正下方）
         const float size = kClockSize;
@@ -760,6 +927,7 @@ void TaskPanel::renderHeader(const std::string& hms, const std::string& date,
                (float)screen_h - 40.f, wsize, kPaper);
         p->put(p->text, date, right - p->text.measureWidth(date, dsize), (float)screen_h - 72.f,
                dsize, kDim);
+        drawMetersBelow(screen_h - kHeaderHeight + 10.f);
     }
 }
 

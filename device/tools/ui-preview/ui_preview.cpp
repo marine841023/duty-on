@@ -7,6 +7,7 @@
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -101,7 +102,9 @@ void finish(PetStatus& st) {
 void renderSecondary(TaskPanel& ui, const Scene& sc) {
     const auto layout = secondaryDisplayLayout(sc.W, sc.H, sc.display_settings);
     const auto& pet = layout.pet;
-    const auto screen = ui.screenLayout(sc.mode, pet.w, pet.h, (int)sc.status.sessions.size(), 0.f, true);
+    const bool show_header_metrics = sc.display_settings.show_metrics && layout.metrics == SecondaryMetrics::Hidden;
+    const auto screen = ui.screenLayout(sc.mode, pet.w, pet.h, (int)sc.status.sessions.size(),
+                                        0.f, true, show_header_metrics);
     auto viewport = [&](const DisplayRegion& region) {
         glViewport(region.x, sc.H - region.y - region.h, region.w, region.h);
         glScissor(region.x, sc.H - region.y - region.h, region.w, region.h);
@@ -113,20 +116,35 @@ void renderSecondary(TaskPanel& ui, const Scene& sc) {
     drawCharacter(sc.W, sc.H, pet.x + screen.character_x, sc.H - pet.y - pet.h + screen.character_y,
                   screen.character_w, screen.character_h);
     viewport(pet);
-    ui.renderScreen(sc.status, sc.mode, pet.w, pet.h, screen, 1794485527.0, 480);
+    SysMetrics metrics{};
+    metrics.cpu_usage = 28.f;
+    metrics.mem_total = 32;
+    metrics.mem_used = 18;
+    metrics.has_gpu = true;
+    metrics.gpu_usage = 63.f;
+    metrics.vram_total = 12;
+    metrics.vram_used = 3;
+    metrics.net_rx_rate = 13421772;
+    metrics.net_tx_rate = 86016;
+    const auto* sample = sc.metrics_ready ? &metrics : nullptr;
+    ui.renderScreen(sc.status, sc.mode, pet.w, pet.h, screen, 1794485527.0, 480,
+                    true, true, show_header_metrics ? sample : nullptr);
     if (layout.metrics != SecondaryMetrics::Hidden) {
-        SysMetrics metrics{};
-        metrics.cpu_usage = 28.f;
-        metrics.mem_total = 32;
-        metrics.mem_used = 18;
-        metrics.has_gpu = true;
-        metrics.gpu_usage = 63.f;
-        metrics.vram_total = 12;
-        metrics.vram_used = 3;
-        metrics.net_rx_rate = 13421772;
-        metrics.net_tx_rate = 86016;
+        if (sample) {
+            // Seed a full history so the preview exercises the trend renderer.
+            for (int i = 0; i < 63; ++i) {
+                auto point = metrics;
+                point.cpu_usage += 18.f * std::sin(i * 0.32f);
+                point.mem_used += (i / 14) % 3;
+                point.gpu_usage += 30.f * std::sin(i * 0.21f);
+                point.net_rx_rate = static_cast<unsigned long long>(9000000.0 * (1.2 + std::sin(i * 0.4)));
+                point.net_tx_rate = static_cast<unsigned long long>(1400000.0 * (1.2 + std::sin(i * 0.7)));
+                ui.pushSecondaryMetrics(point);
+            }
+            ui.pushSecondaryMetrics(metrics);
+        }
         viewport(layout.monitor);
-        ui.renderSecondaryMetrics(sc.metrics_ready ? &metrics : nullptr, layout.metrics,
+        ui.renderSecondaryMetrics(sample, layout.metrics,
                                   layout.monitor.w, layout.monitor.h, layout.monitor.y > 0);
     }
     glDisable(GL_SCISSOR_TEST);
@@ -313,7 +331,6 @@ int main(int argc, char** argv) {
         s.secondary = true;
         s.status.sessions = {session("一个名字特别长的中文项目名称用来测试截断", "tool-use", "trae"),
                              session("wewins3", "confirmation-needed", "trae")};
-        s.display_settings.show_metrics = true;
         finish(s.status);
         auto secondary = [&](const char* name, int w, int h) {
             s.name = name;
@@ -323,13 +340,24 @@ int main(int argc, char** argv) {
         };
         secondary("secondary-standard", 1280, 720);
         secondary("secondary-standard-hidpi", 2560, 1440);
+        secondary("secondary-narrow-landscape", 960, 720);
         secondary("secondary-compact", 1600, 720);
         secondary("secondary-full", 1920, 720);
         secondary("secondary-half-left", 2560, 720);
         secondary("secondary-short", 1920, 480);
         secondary("secondary-square", 800, 800);
         secondary("secondary-portrait", 720, 1280);
+        const auto original_status = s.status;
+        for (int i = 0; i < 4; ++i)
+            s.status.sessions.push_back(session(("项目 " + std::to_string(i + 3)).c_str(), "working", "trae"));
+        finish(s.status);
+        secondary("secondary-portrait-six-tasks", 720, 1280);
+        s.status = original_status;
         secondary("secondary-tall", 720, 1600);
+        s.mode = "frame";
+        secondary("secondary-frame", 1280, 720);
+        secondary("secondary-frame-portrait", 720, 1280);
+        s.mode = "multi";
         s.metrics_ready = false;
         secondary("secondary-awaiting-sample", 1920, 720);
         s.metrics_ready = true;

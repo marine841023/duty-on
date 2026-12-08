@@ -481,11 +481,13 @@ static float TextW(ImFont* font, float size, const char* text) {
 static void TruncateUtf8(const char* text, float max_w, char* out, size_t out_len,
                          ImFont* font, float size) {
     if (out_len == 0) return;
+    if (max_w <= 0) { out[0] = 0; return; }
     float w = TextW(font, size, text);
-    if (w <= max_w) {
+    if (w <= max_w && strlen(text) < out_len) {
         snprintf(out, out_len, "%s", text);
         return;
     }
+    if (out_len < 4 || TextW(font, size, "…") > max_w) { out[0] = 0; return; }
     size_t pos = 0;
     while (text[pos] != '\0') {
         // 前进一个 UTF-8 码点
@@ -1040,7 +1042,7 @@ struct UIRenderer::Impl {
     };
 
     MenuRowResult MenuRow(const char* id, const char* label, bool active, bool danger,
-                          const char* hint, bool has_arrow) {
+                          const char* hint, bool has_arrow, bool speaker = false) {
         const float S = scale;
         const float font_size = 12.0f * S * kTextScale;
         const float font_hint = 10.0f * S * kTextScale;
@@ -1072,7 +1074,19 @@ struct UIRenderer::Impl {
         // 行内文字按墨迹垂直居中（CJK 墨迹偏行框下半，行高居中会偏上）
         const float row_mid = (mmin.y + mmax.y) * 0.5f;
         float tx = mmin.x + pad_h;
-        if (active) {
+        if (speaker) {
+            auto pt = [&](float x, float y) { return ImVec2(tx + x*S, row_mid + y*S); };
+            dl->AddRectFilled(pt(0,-2), pt(4,2), col);
+            dl->AddTriangleFilled(pt(2,0), pt(7,-5), pt(7,5), col);
+            if (active) {
+                dl->AddLine(pt(9,-2), pt(13,2), kMenuCoral, 1.5f*S);
+                dl->AddLine(pt(9,2), pt(13,-2), kMenuCoral, 1.5f*S);
+            } else {
+                dl->PathArcTo(pt(6,0), 6*S, -0.65f, 0.65f, 6);
+                dl->PathStroke(col, ImDrawFlags_None, 1.5f*S);
+            }
+            tx += 18*S;
+        } else if (active) {
             dl->AddCircleFilled(ImVec2(tx + 3.0f * S, row_mid), 3.0f * S, kMenuInk, 12);
             tx += 12.0f * S;
         }
@@ -1081,9 +1095,13 @@ struct UIRenderer::Impl {
 
         // 右侧提示
         if (hint && hint[0]) {
-            const float hw = TextW(font_10, font_hint, hint);
             float hx = mmax.x - pad_h;
             if (has_arrow) hx -= 16.0f * S;
+            char fitted[128];
+            TruncateUtf8(hint, hx - tx - TextW(font_12, font_size, label) - 8.0f * S,
+                         fitted, sizeof(fitted), font_10, font_hint);
+            hint = fitted;
+            const float hw = TextW(font_10, font_hint, hint);
             AddTextS(dl, font_10, font_hint,
               ImVec2(hx - hw, TextCenteredY(font_10, font_hint, hint, row_mid)),
                      danger && r.hovered ? kMenuCoralInk : kMenuFaint, hint);
@@ -1726,6 +1744,7 @@ struct LampStyle {
     int lamp;  // 0 空心环 / 1 脉冲点 / 2 三点 / 3 转圈 / 4 感叹号
 };
 LampStyle LampFor(const SessionInfo& s) {
+    if (s.status == "completed") return {IM_COL32(0x70, 0xCA, 0x94, 255), 5};
     if (s.status == "working") return {IM_COL32(0xFF, 0xC9, 0x4D, 255), 1};
     if (s.status == "thinking") return {IM_COL32(0xAE, 0x9F, 0xFF, 255), 2};
     if (s.status == "tool-use") return {IM_COL32(0xFF, 0x9F, 0x45, 255), 3};
@@ -1764,6 +1783,9 @@ void DrawLamp(ImDrawList* dl, ImVec2 c, const LampStyle& st, float t, float u) {
                     1.1f * u, WithAlpha(st.color, 0.18f + 0.82f * k * k), 8);
             }
             break;
+        case 5:
+            dl->AddCircleFilled(c, 3.0f * u, st.color, 16);
+            break;
         default:  // 需要确认：深色圆里一个感叹号（画在珊瑚底上）
             dl->AddCircleFilled(c, 6.0f * u, kCoralInk, 20);
             dl->AddRectFilled(ImVec2(c.x - 0.9f * u, c.y - 3.6f * u),
@@ -1779,6 +1801,7 @@ const char* StatusText(const SessionInfo& s) {
     if (s.status == "thinking") return I18n::t("status.thinking");
     if (s.status == "tool-use") return I18n::t("status.toolUse");
     if (s.status == "working") return I18n::t("status.busy");
+    if (s.status == "completed") return I18n::t("status.completed");
     return I18n::t("status.idle");
 }
 
@@ -1793,6 +1816,7 @@ IdeBadge BadgeFor(const SessionInfo& s) {
     if (s.ide == "cursor") return {'C', IM_COL32(0x50, 0xD2, 0xBE, 56), IM_COL32(0x8F, 0xE8, 0xD8, 255)};
     if (s.ide == "codex") return {'X', IM_COL32(0xFF, 0xAA, 0x50, 56), IM_COL32(0xFF, 0xC8, 0x80, 255)};
     if (s.ide == "claude") return {'A', IM_COL32(0xD9, 0x77, 0x57, 64), IM_COL32(0xF0, 0x9A, 0x7C, 255)};
+    if (s.ide == "antigravity") return {'G', IM_COL32(0x4E, 0xCC, 0x7A, 56), IM_COL32(0x7C, 0xE8, 0x9E, 255)};
     if (s.ide == "opencode") return {'O', IM_COL32(0xFF, 0x78, 0xA0, 56), IM_COL32(0xFF, 0x9F, 0xB5, 255)};
     return {'T', IM_COL32(0x64, 0x96, 0xFF, 56), IM_COL32(0x9D, 0xB9, 0xFF, 255)};
 }
@@ -2591,14 +2615,19 @@ std::vector<ContextMenuItem> UIRenderer::trayMenu(bool visible) {
                 volumes.push_back(ContextMenuItem{entry.id, entry.label, "", entry.checked});
             if (!volumes.empty())
                 children.push_back(submenu("menu.soundVolume", std::move(volumes), hint("audio-volume")));
-            children.push_back(command("sound-mute", "menu.soundMuteAll", checked("sound-mute")));
+            auto soundRow = [&](const std::string& action, const char* key, bool muted, const std::string& file) {
+                auto item = command(action, key, false, file);
+                item.label = std::string(muted ? "🔇 " : "🔊 ") + item.label + " · " + I18n::t(muted ? "menu.soundMuted" : "menu.soundOn");
+                return item;
+            };
+            children.push_back(soundRow("sound-mute", "menu.soundManage", checked("sound-mute"), ""));
             children.push_back(divider);
             bool any_audio = false;
             for (const char* state : {"sleeping", "working", "alert"}) {
                 const std::string audio = hint(std::string("stateaudio:") + state);
                 if (audio.empty()) continue;
                 any_audio = true;
-                children.push_back(command(std::string("sound-mute-state:") + state,
+                children.push_back(soundRow(std::string("sound-mute-state:") + state,
                     (std::string("settings.") + state).c_str(),
                     checked(std::string("sound-muted:") + state), audio));
             }
@@ -3009,8 +3038,8 @@ void UIRenderer::renderMenu() {
                 go(kMenuAudioVolume);
 #endif
             if (p->MenuRow("snd-mute-all", I18n::t("menu.soundMuteAll"),
-                        checked("sound-mute"), false, nullptr,
-                        false).clicked)
+                        checked("sound-mute"), false, I18n::t(checked("sound-mute") ? "menu.soundMuted" : "menu.soundOn"),
+                        false, true).clicked)
                 activate("sound-mute");
             p->MenuDivider();
             // 只列出当前角色已绑定音频的状态（hint = 绑定的文件名）
@@ -3027,7 +3056,7 @@ void UIRenderer::renderMenu() {
                             I18n::t((std::string("settings.") + kSndStates[i])
                                         .c_str()),
                             checked(cid), false, audio.c_str(),
-                            false).clicked)
+                            false, true).clicked)
                     activate("sound-mute-state:" + std::string(kSndStates[i]));
             }
             if (!any_audio) p->MenuLabel(I18n::t("menu.soundNoBinding"));
@@ -3505,6 +3534,8 @@ void UIRenderer::renderDockBar(const PetStatus& s) {
                     txt_col = IM_COL32(0xFF, 0x44, 0x44, 255);
                     period = 0.5f;
                     bg = IM_COL32(255, 68, 68, 31);
+                } else if (sess.status == "completed") {
+                    txt_col = LampFor(sess).color;
                 } else if (sess.status == "working") {
                     txt_col = IM_COL32(0xFF, 0xC8, 0x32, 255);
                     period = 1.0f;

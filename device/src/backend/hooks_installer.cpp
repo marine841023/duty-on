@@ -40,6 +40,23 @@ fs::path claudeHome() {
     return override_home && *override_home ? fs::path(override_home) : homeDir() / ".claude";
 }
 
+// Antigravity 全局配置目录（App / CLI / IDE 共用 ~/.gemini/config/hooks.json）
+fs::path antigravityConfigDir() { return homeDir() / ".gemini" / "config"; }
+
+bool hasAntigravityInstalled() {
+    const fs::path gemini = homeDir() / ".gemini";
+    return fs::exists(gemini / "config") || fs::exists(gemini / "antigravity") ||
+           fs::exists(gemini / "antigravity-cli") || fs::exists(gemini / "antigravity-ide");
+}
+
+std::string stripUtf8Bom(std::string s) {
+    if (s.size() >= 3 && (unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB &&
+        (unsigned char)s[2] == 0xBF) {
+        s = s.substr(3);
+    }
+    return s;
+}
+
 // 当前平台的桥接脚本名（Windows 走 PowerShell）
 const char* bridgeFilename() { return "trae-hook-bridge.ps1"; }
 
@@ -248,6 +265,87 @@ std::optional<std::string> mergeHooksIntoFile(
     return warning;
 }
 
+// Antigravity 全局 hooks.json 合并：顶层键是具名 hook（如 "dutyon"、"my-linter"），
+// 与 Trae/Claude 的 {"hooks": {...}} 形状不同。SessionStart/PreInvocation/
+// PostInvocation/Stop 为扁平 handler 数组，PreToolUse/PostToolUse 为带
+// matcher:"*" 的分组数组。其他顶层具名 hook 原样保留；损坏配置先备份再重建。
+std::optional<std::string> mergeAntigravityHooksIntoFile(const fs::path& path, std::string& err) {
+    if (path.has_parent_path()) {
+        std::error_code ec;
+        fs::create_directories(path.parent_path(), ec);
+    }
+
+    std::optional<std::string> warning;
+    json existing = json::object();
+    if (auto content = readFileIfExists(path)) {
+        std::string s = stripUtf8Bom(*content);
+        bool blank = true;
+        for (char c : s)
+            if (!isspace((unsigned char)c)) { blank = false; break; }
+        if (!blank) {
+            json parsed = json::parse(s, nullptr, /*allow_exceptions=*/false);
+            if (!parsed.is_discarded() && parsed.is_object()) {
+                existing = std::move(parsed);
+            } else {
+                const auto backup = backupFile(path);
+                if (!backup) {
+                    err = "Cannot back up invalid configuration; left unchanged: " + path.u8string();
+                    return std::nullopt;
+                }
+                const std::string& bak = *backup;
+                warning = path.u8string() + (parsed.is_discarded()
+                                               ? ": not valid JSON; backed up to "
+                                               : ": root was not a JSON object; backed up to ") +
+                          bak + " and rebuilt";
+            }
+        }
+    }
+
+    const json baseline = existing;
+
+    if (existing.contains("dutyon") && !existing["dutyon"].is_object()) {
+        const auto backup = backupFile(path);
+        if (!backup) {
+            err = "Cannot back up invalid dutyon hook; left unchanged: " + path.u8string();
+            return std::nullopt;
+        }
+        const std::string& bak = *backup;
+        const std::string note = path.u8string() + ": \"dutyon\" was not a JSON object; backed up to " +
+                                 bak + " and rebuilt";
+        warning = warning.has_value() ? *warning + "; " + note : note;
+    }
+
+    json dutyon_spec = json::object();
+    for (int i = 0; i < bc::kAntigravityFlatHookEventsCount; i++) {
+        const char* ev = bc::kAntigravityFlatHookEvents[i];
+        dutyon_spec[ev] = json::array({
+            {{"type", "command"},
+             {"command", hookCommand("antigravity", ev)},
+             {"timeout", bc::kBridgeTimeoutSec}},
+        });
+    }
+    for (int i = 0; i < bc::kAntigravityToolHookEventsCount; i++) {
+        const char* ev = bc::kAntigravityToolHookEvents[i];
+        dutyon_spec[ev] = json::array({
+            {{"matcher", "*"},
+             {"hooks", json::array({
+                 {{"type", "command"},
+                  {"command", hookCommand("antigravity", ev)},
+                  {"timeout", bc::kBridgeTimeoutSec}},
+             })}},
+        });
+    }
+    existing["dutyon"] = std::move(dutyon_spec);
+
+    if (existing == baseline) return warning;
+
+    if (!writeFile(path, existing.dump(2) + "\n")) {
+        err = "Failed to write " + path.u8string();
+        return std::nullopt;
+    }
+    return warning;
+}
+
 InstallResult fail(const std::string& error) {
     InstallResult r;
     r.success = false;
@@ -416,6 +514,7 @@ nlohmann::json InstallResult::toJson() const {
     opt("codexHooksPath", codex_hooks_path, j);
     opt("opencodePluginPath", opencode_plugin_path, j);
     opt("claudeHooksPath", claude_hooks_path, j);
+    opt("antigravityHooksPath", antigravity_hooks_path, j);
     return j;
 }
 
@@ -426,6 +525,7 @@ nlohmann::json InstalledStatus::toJson() const {
         {"cursorHooksExist", cursor_hooks_exist}, {"codexHooksExist", codex_hooks_exist},
         {"opencodePluginExist", opencode_plugin_exist},
         {"claudeHooksExist", claude_hooks_exist},
+        {"antigravityHooksExist", antigravity_hooks_exist},
     };
 }
 
@@ -579,6 +679,22 @@ InstallResult installHooks(const std::string& hooks_source_dir) {
         }
     }
 
+    // ---- Antigravity: ~/.gemini/config/hooks.json（顶层具名 hook "dutyon"）----
+    // Antigravity App / CLI / IDE 共用同一份全局 hooks.json；仅检测到
+    // ~/.gemini/{config,antigravity,antigravity-cli,antigravity-ide} 时写入。
+    std::optional<std::string> antigravity_path_str;
+    if (hasAntigravityInstalled()) {
+        const fs::path agy_hooks_path = antigravityConfigDir() / "hooks.json";
+        std::string err;
+        auto w = mergeAntigravityHooksIntoFile(agy_hooks_path, err);
+        if (err.empty()) {
+            if (w.has_value()) warnings.push_back("Antigravity: " + *w);
+            antigravity_path_str = agy_hooks_path.u8string();
+        } else {
+            warnings.push_back("Antigravity hooks.json merge failed: " + err);
+        }
+    }
+
     // ---- OpenCode: JS 插件（~/.config/opencode 存在才写，避免凭空生成目录树）----
     std::optional<std::string> opencode_path_str;
     const fs::path plugins_dir = fs::path(home) / bc::kOpencodePluginSubdir;
@@ -614,6 +730,7 @@ InstallResult installHooks(const std::string& hooks_source_dir) {
     r.codex_hooks_path = codex_path_str;
     r.opencode_plugin_path = opencode_path_str;
     r.claude_hooks_path = claude_path_str;
+    r.antigravity_hooks_path = antigravity_path_str;
     r.needs_enable = true;
     return r;
 }
@@ -654,6 +771,37 @@ InstalledStatus isHooksInstalled() {
     st.cursor_hooks_exist = contains_pet(cursor_hooks_path);
     st.codex_hooks_exist = contains_pet(codex_hooks_path);
     st.claude_hooks_exist = contains_pet(claudeHome() / "settings.json");
+    auto antigravity_contains_pet = [](const fs::path& p) {
+        auto content = readFileIfExists(p);
+        if (!content) return false;
+        const auto config = json::parse(stripUtf8Bom(*content), nullptr, false);
+        if (!config.is_object()) return false;
+        for (const auto& [name, spec] : config.items()) {
+            if (!spec.is_object()) continue;
+            if (spec.contains("enabled") && spec["enabled"].is_boolean() &&
+                !spec["enabled"].get<bool>())
+                continue;
+            auto check_event = [&](const char* ev) {
+                auto it = spec.find(ev);
+                if (it == spec.end() || !it->is_array()) return false;
+                for (const auto& entry : *it) {
+                    if (isPetHook(entry)) return true;
+                    if (!entry.is_object() || !entry.contains("hooks") ||
+                        !entry["hooks"].is_array())
+                        continue;
+                    for (const auto& h : entry["hooks"])
+                        if (isPetHook(h)) return true;
+                }
+                return false;
+            };
+            for (int i = 0; i < bc::kAntigravityFlatHookEventsCount; i++)
+                if (check_event(bc::kAntigravityFlatHookEvents[i])) return true;
+            for (int i = 0; i < bc::kAntigravityToolHookEventsCount; i++)
+                if (check_event(bc::kAntigravityToolHookEvents[i])) return true;
+        }
+        return false;
+    };
+    st.antigravity_hooks_exist = antigravity_contains_pet(antigravityConfigDir() / "hooks.json");
     // OpenCode 无 hook 配置；"已安装" = 我们的插件文件存在且带 DutyOn 标记
     // （而非任何同名文件）
     if (auto content = readFileIfExists(opencode_plugin_path)) {
@@ -664,7 +812,7 @@ InstalledStatus isHooksInstalled() {
     st.installed = st.bridge_exists &&
                    (st.hooks_exist || st.qoder_hooks_exist || st.cursor_hooks_exist ||
                     st.codex_hooks_exist || st.opencode_plugin_exist ||
-                    st.claude_hooks_exist);
+                    st.claude_hooks_exist || st.antigravity_hooks_exist);
     return st;
 }
 

@@ -9,7 +9,7 @@ enum class SecondaryMetrics { Hidden, Compact, Full };
 
 struct SecondaryDisplaySettings {
     SecondaryPlacement placement = SecondaryPlacement::Auto;
-    bool show_metrics = false;
+    bool show_metrics = true;
 };
 
 // Rectangles use the top-left origin of the display, after rotation.

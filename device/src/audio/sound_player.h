@@ -26,12 +26,12 @@ public:
     ~SoundPlayer();
 
     // 非阻塞：提示音入队，由后台线程依次播放
-    void play(Event ev);
+    void play(Event ev, uint64_t repeats = 1);
 
     // 非阻塞：播放音频文件（wav/mp3/ogg/flac/m4a，路径可为任意可读路径）。
     // wav 直通 aplay；压缩格式优先 ffmpeg 解码管到 aplay，退 mpg123。
     // 解码器缺失时忽略并告警一次（stderr）
-    void playFile(const std::string& path);
+    void playFile(const std::string& path, uint64_t repeats = 1, bool task_completion = false);
 
     // 设置软件音量（0-100）：worker 写 PCM 前乘系数；线程安全，
     // 下一块（≤50ms）生效。PC 菜单「设备→音量」经 /api/status 下发

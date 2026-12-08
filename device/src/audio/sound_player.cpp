@@ -259,7 +259,13 @@ bool haveCmd(const char* cmd) {
 struct SoundPlayer::Impl {
     int pipe_fd_ = -1;      // aplay stdin 管道写端（父进程持有）
     pid_t aplay_pid_ = -1;  // aplay 子进程（直控，可 SIGKILL）
-    std::deque<std::vector<int16_t>> queue_;
+    struct Clip {
+        std::vector<int16_t> samples;
+        std::string completion_key;
+        size_t offset = 0;
+        uint64_t repeats = 1;
+    };
+    std::deque<Clip> queue_;
     std::mutex mu_;
     std::atomic<bool> running_{false};
     std::atomic<bool> stopping_{false};  // 正在停机：抑制管道断开的误报警
@@ -267,7 +273,8 @@ struct SoundPlayer::Impl {
     std::atomic<int> volume_{80};  // 软件音量 0-100（PC 菜单「设备→音量」下发）
     std::thread worker_;
     std::thread decoder_;
-    std::deque<std::string> decode_jobs_;
+    struct DecodeJob { std::string path; uint64_t repeats; bool task_completion; };
+    std::deque<DecodeJob> decode_jobs_;
     std::condition_variable decode_cv_;
     pid_t decoder_pid_ = -1; // decoder thread only
     std::atomic<bool> warn_once_{false};
@@ -334,15 +341,15 @@ struct SoundPlayer::Impl {
         worker_ = std::thread([this] { if (respawn()) run(); });
         decoder_ = std::thread([this] {
             while (running_.load()) {
-                std::string path;
+                DecodeJob job;
                 {
                     std::unique_lock<std::mutex> lock(mu_);
                     decode_cv_.wait(lock, [this] { return !running_.load() || !decode_jobs_.empty(); });
                     if (!running_.load()) break;
-                    path = std::move(decode_jobs_.front());
+                    job = std::move(decode_jobs_.front());
                     decode_jobs_.pop_front();
                 }
-                decodeFile(path);
+                decodeFile(job);
             }
             terminateChild(decoder_pid_);
         });
@@ -395,14 +402,14 @@ struct SoundPlayer::Impl {
             {
                 std::lock_guard<std::mutex> lk(mu_);
                 if (!queue_.empty()) {
-                    std::vector<int16_t>& head = queue_.front();
-                    const size_t take =
-                        head.size() < (size_t)kChunkSamples ? head.size()
-                                                            : (size_t)kChunkSamples;
-                    std::memcpy(chunk.data(), head.data(),
-                                take * sizeof(int16_t));
-                    head.erase(head.begin(), head.begin() + (long)take);
-                    if (head.empty()) queue_.pop_front();
+                    auto& clip = queue_.front();
+                    const size_t take = std::min(clip.samples.size() - clip.offset, (size_t)kChunkSamples);
+                    std::memcpy(chunk.data(), clip.samples.data() + clip.offset, take * sizeof(int16_t));
+                    clip.offset += take;
+                    if (clip.offset == clip.samples.size()) {
+                        if (--clip.repeats == 0) queue_.pop_front();
+                        else clip.offset = 0;
+                    }
                     filled = true;
                 }
             }
@@ -461,28 +468,38 @@ struct SoundPlayer::Impl {
         return false;
     }
 
-    void enqueue(std::vector<int16_t> buf) {
-        if (buf.empty() || buf.size() > kMaxPcmSamples || !running_.load()) return;
+    void enqueue(std::vector<int16_t> buf, uint64_t repeats = 1, const std::string& completion_key = {}) {
+        if (buf.empty() || buf.size() > kMaxPcmSamples || repeats == 0 || !running_.load()) return;
         std::lock_guard<std::mutex> lk(mu_);
-        if (queue_.size() >= 4) queue_.pop_front();  // 防提示音堆积
-        queue_.push_back(std::move(buf));
-    }
-
-    // playFile 解码输出整段入队（同样受队列容量限制）
-    void enqueueFull(std::vector<int16_t> buf) {
-        enqueue(std::move(buf));
+        if (!completion_key.empty()) {
+            for (auto& clip : queue_) {
+                if (clip.completion_key == completion_key) {
+                    clip.repeats += repeats;
+                    return;
+                }
+            }
+        }
+        if (queue_.size() >= 4) {
+            auto disposable = std::find_if(queue_.begin(), queue_.end(),
+                [](const Clip& clip) { return clip.completion_key.empty(); });
+            if (disposable != queue_.end()) queue_.erase(disposable);
+            else if (completion_key.empty()) return;
+        }
+        queue_.push_back({std::move(buf), completion_key, 0, repeats});
     }
 
     // playFile 工作体：按扩展名提取 PCM 后整段注入常驻流队列。
     // wav 直接解析 + 重采样；压缩格式统一走 ffmpeg（24k stereo S16LE），
     // 缺 ffmpeg 时告警一次后忽略（mpg123 的重采样/声道 CLI 管道不可控，
     // 不再兜底）。解码在可 join 的工作线程执行，避免阻塞渲染主线程
-    void decodeFile(const std::string& path) {
+    void decodeFile(const DecodeJob& job) {
+        const auto& path = job.path;
+        const auto completion_key = job.task_completion ? path : std::string{};
         uint32_t rate = 0;
         uint16_t ch = 0;
         std::vector<int16_t> pcm = loadWavRaw(path, &rate, &ch);
         if (!pcm.empty()) {
-            enqueueFull(resampleToContent(pcm, rate, ch));
+            enqueue(resampleToContent(pcm, rate, ch), job.repeats, completion_key);
             return;
         }
         // 非 16bit PCM wav 或压缩格式 → ffmpeg 解码
@@ -533,7 +550,7 @@ struct SoundPlayer::Impl {
         if (valid && eof && running_.load() && bytes.size() % 4 == 0) {
             std::vector<int16_t> pcm(bytes.size() / 2);
             std::memcpy(pcm.data(), bytes.data(), bytes.size());
-            enqueueFull(std::move(pcm));
+            enqueue(std::move(pcm), job.repeats, completion_key);
         }
     }
 
@@ -567,14 +584,14 @@ void SoundPlayer::setVolume(int percent) {
     impl_->volume_.store(percent, std::memory_order_relaxed);
 }
 
-void SoundPlayer::play(Event ev) {
+void SoundPlayer::play(Event ev, uint64_t repeats) {
     printf("[Sound] play ev=%d\n", (int)ev);
     switch (ev) {
         case Event::TaskStart:
             impl_->enqueue(impl_->acquire("mission_start.wav", buildStart));
             break;
         case Event::TaskEnd:
-            impl_->enqueue(impl_->acquire("mission_complete.wav", buildEnd));
+            impl_->enqueue(impl_->acquire("mission_complete.wav", buildEnd), repeats, "mission_complete.wav");
             break;
         case Event::Reminder:
             impl_->enqueue(impl_->acquire("attention.wav", buildReminder));
@@ -585,12 +602,26 @@ void SoundPlayer::play(Event ev) {
     }
 }
 
-void SoundPlayer::playFile(const std::string& path) {
-    if (path.empty()) return;
+void SoundPlayer::playFile(const std::string& path, uint64_t repeats, bool task_completion) {
+    if (path.empty() || repeats == 0) return;
     std::lock_guard<std::mutex> lock(impl_->mu_);
     if (!impl_->running_.load()) return;
-    if (impl_->decode_jobs_.size() >= 4) impl_->decode_jobs_.pop_front();
-    impl_->decode_jobs_.push_back(path);
+    auto& jobs = impl_->decode_jobs_;
+    if (task_completion) {
+        for (auto& job : jobs) {
+            if (job.task_completion && job.path == path) {
+                job.repeats += repeats;
+                return;
+            }
+        }
+    }
+    if (jobs.size() >= 4) {
+        auto disposable = std::find_if(jobs.begin(), jobs.end(),
+            [](const auto& job) { return !job.task_completion; });
+        if (disposable != jobs.end()) jobs.erase(disposable);
+        else if (!task_completion) return;
+    }
+    jobs.push_back({path, repeats, task_completion});
     impl_->decode_cv_.notify_one();
 }
 

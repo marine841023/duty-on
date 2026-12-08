@@ -148,7 +148,7 @@ cmake --build build -j$(nproc)
 - [x] Windows: GLFW 透明无边框窗口 + Win32 穿透/托盘/拖拽/右键菜单
 - [x] Windows: 内嵌 HTTP 服务器（/health /api/status /api/metrics /hook /unregister）
 - [x] 状态机（多会话追踪 + 超时清理 + overallState -> 动作组）
-- [x] IDE 窗口扫描 + hook 幂等安装（Trae/Qoder/Cursor/Codex/OpenCode/Claude Code）
+- [x] IDE 窗口扫描 + hook 幂等安装（Trae/Qoder/Cursor/Codex/OpenCode/Claude Code/Antigravity）
 - [x] 系统指标采样（CPU/RAM/GPU-NVML/网络）+ ImGui 监控面板
 - [x] Live2D 完整集成（moc3/表情/物理/姿势/眨眼/呼吸/GLES2+GL3 渲染）
 - [x] 自定义 GIF 精灵（WIC 多帧解码 + 透明索引）

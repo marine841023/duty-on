@@ -34,8 +34,11 @@ function Invoke-RestMethod {
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   const reply = ide === 'cursor' && ['preToolUse', 'subagentStart'].includes(event) ? '{"permission":"allow"}' :
-    ide === 'cursor' && event === 'beforeSubmitPrompt' ? '{"continue":true}' : '';
-  assert.equal(result.stdout.trim(), reply, 'only Cursor observer acknowledgement may use stdout');
+    ide === 'cursor' && event === 'beforeSubmitPrompt' ? '{"continue":true}' :
+    ide === 'antigravity' && event === 'PreToolUse' ? '{"decision":"allow"}' :
+    ide === 'antigravity' && event === 'Stop' ? '{"decision":"stop"}' :
+    ide === 'antigravity' ? '{}' : '';
+  assert.equal(result.stdout.trim(), reply, 'only Cursor/Antigravity observer acknowledgements may use stdout');
   count++;
   return fs.existsSync(capture) ? JSON.parse(fs.readFileSync(capture, 'utf8')) : null;
 }
@@ -116,6 +119,50 @@ try {
   assert.equal(payload.project_name, 'only-cwd', 'Claude falls back to cwd without its project env');
   assert.equal(payload.notification_type, 'idle_prompt');
   assert.equal(run('{broken', 'cursor', 'preToolUse'), null, 'unavailable observer must still respond');
+  payload = run({conversationId: 'agy-1', hookEventName: 'SessionStart',
+    workspacePaths: ['D:/agy/项目'], cwd: 'D:/agy/项目/sub', lastUserInput: 'SECRET_PROMPT'},
+    'antigravity', 'SessionStart');
+  assert.equal(payload.ide, 'antigravity');
+  assert.equal(payload.session_id, 'agy-1');
+  assert.equal(payload.hook_event_name, 'SessionStart');
+  assert.equal(payload.project_path, 'D:/agy/项目', 'Antigravity workspacePaths must win over subdirectory cwd');
+  assert.equal(payload.project_name, '项目');
+  assert.equal(payload.lastUserInput, undefined);
+  payload = run({conversationId: 'agy-1', hookEventName: 'PreInvocation', invocationNum: 0, cwd: 'D:/agy/项目'},
+    'antigravity', 'PreInvocation');
+  assert.equal(payload.hook_event_name, 'PreModelRequest');
+  payload = run({conversationId: 'agy-1', hookEventName: 'PostInvocation', invocationNum: 0, cwd: 'D:/agy/项目'},
+    'antigravity', 'PostInvocation');
+  assert.equal(payload.hook_event_name, 'PostModelRequest');
+  payload = run({conversationId: 'agy-1', hookEventName: 'PreToolUse', cwd: 'D:/agy/项目',
+    toolCall: {id: 'toolu_01', name: 'ask_question', args: {secret: 'SECRET_ARG'}}},
+    'antigravity', 'PreToolUse');
+  assert.equal(payload.hook_event_name, 'PreToolUse');
+  assert.equal(payload.tool_name, 'ask_question');
+  assert.equal(payload.tool_use_id, 'toolu_01');
+  assert.equal(payload.toolCall, undefined);
+  payload = run({conversationId: 'agy-1', hookEventName: 'PostToolUse', cwd: 'D:/agy/项目',
+    toolCall: {id: 'toolu_01', name: 'run_command'}}, 'antigravity', 'PostToolUse');
+  assert.equal(payload.hook_event_name, 'PostToolUse');
+  assert.equal(payload.tool_use_id, 'toolu_01');
+  payload = run({conversationId: 'agy-1', hookEventName: 'PostToolUse', cwd: 'D:/agy/项目',
+    toolCall: {id: 'toolu_02', name: 'run_command'}, error: 'exit status 1'}, 'antigravity', 'PostToolUse');
+  assert.equal(payload.hook_event_name, 'PostToolUseFailure');
+  payload = run({conversationId: 'agy-1', hookEventName: 'Stop', cwd: 'D:/agy/项目',
+    terminationReason: 'NO_TOOL_CALL', fullyIdle: true}, 'antigravity', 'Stop');
+  assert.equal(payload.hook_event_name, 'Stop');
+  payload = run({conversationId: 'agy-1', hookEventName: 'Stop', cwd: 'D:/agy/项目',
+    terminationReason: 'USER_CANCELED', fullyIdle: true}, 'antigravity', 'Stop');
+  assert.equal(payload.hook_event_name, 'Interrupt');
+  payload = run({conversationId: 'agy-1', hookEventName: 'Stop', cwd: 'D:/agy/项目',
+    terminationReason: 'ERROR', error: 'boom'}, 'antigravity', 'Stop');
+  assert.equal(payload.hook_event_name, 'StopFailure');
+  payload = run({conversationId: 'agy-noworkspace', hookEventName: 'PreInvocation', workspacePaths: [], cwd: ''},
+    'antigravity', 'PreInvocation');
+  assert.equal(payload.project_path, '', 'workspace-less Antigravity chat must not inherit other IDE env');
+  assert.equal(payload.project_name, '');
+  assert.equal(run('{broken', 'antigravity', 'PreToolUse'), null, 'Antigravity PreToolUse must still respond on invalid JSON');
+  assert.equal(run('{broken', 'antigravity', 'Stop'), null, 'Antigravity Stop must still respond on invalid JSON');
   payload = run('\uFEFF' + JSON.stringify({session_id: 'bom', hook_event_name: 'Interrupt', cwd: 'D:/p'}));
   assert.equal(payload.hook_event_name, 'Interrupt');
   for (const input of ['{broken SECRET_INVALID_JSON', 'null', '[]', '"scalar"', '',

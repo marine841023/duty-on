@@ -62,6 +62,7 @@ const char* ideDisplayName(IdeKind k) {
         case IdeKind::Codex: return "Codex";
         case IdeKind::OpenCode: return "OpenCode";
         case IdeKind::Claude: return "Claude";
+        case IdeKind::Antigravity: return "Antigravity";
     }
     return "AI";
 }
@@ -78,7 +79,8 @@ uint8_t dedupPriority(SessionStatus s) {
         case SessionStatus::Working:
         case SessionStatus::Thinking:
         case SessionStatus::ToolUse: return 2;
-        case SessionStatus::Idle: return 1;
+        case SessionStatus::Completed: return 1;
+        case SessionStatus::Idle: return 0;
     }
     return 1;
 }
@@ -191,7 +193,11 @@ void StateManager::handleHookEventLocked(const HookEvent& ev) {
         recomputeStateLocked();
         return;
     }
-    if (restart && actor_id.empty()) session.interrupted = false;
+    const bool antigravity =
+        ev.ide.value_or(session.ide.value_or(IdeKind::Trae)) == IdeKind::Antigravity;
+    const bool antigravity_turn_start =
+        antigravity && actor_id.empty() && (name == "PreModelRequest" || name == "PreToolUse");
+    if ((restart || antigravity_turn_start) && actor_id.empty()) session.interrupted = false;
     else if (session.interrupted) return;
     // Anonymous subagent lifecycles are deliberately not counted: without an
     // identity a duplicate Start or out-of-order Stop cannot be paired safely.
@@ -200,15 +206,20 @@ void StateManager::handleHookEventLocked(const HookEvent& ev) {
     const bool codex = ev.ide.value_or(session.ide.value_or(IdeKind::Trae)) == IdeKind::Codex;
     if (codex && !restart && !child_lifecycle && ev.turn_id && actor.turn_id &&
         ev.turn_id != actor.turn_id) return;
-    // Claude Code runs hooks synchronously and in order, so a tool call after
-    // Stop is not a late event: background agents, scheduled wake-ups and
-    // asyncRewake hooks start a new turn without a UserPromptSubmit.
+    // Claude Code and Antigravity run hooks synchronously and in order.
+    // Claude background wake-ups start a turn with PreToolUse; Antigravity has
+    // no UserPromptSubmit hook, so a new turn starts with PreInvocation
+    // (PreModelRequest) or PreToolUse.
     const bool claude = ev.ide.value_or(session.ide.value_or(IdeKind::Trae)) == IdeKind::Claude;
-    if (claude && actor.finished && name == "PreToolUse") actor = Actor{};
+    if ((claude && actor.finished && name == "PreToolUse") ||
+        (antigravity && actor.finished && (name == "PreModelRequest" || name == "PreToolUse")))
+        actor = Actor{};
     if (actor.finished && !restart &&
         (actor.confirmations.empty() || (name != "PermissionResolved" && name != "PostToolUseFailure" &&
                                         name != "Interrupt" && name != "SessionEnd"))) return;
     if (ev.turn_id && !child_lifecycle) actor.turn_id = ev.turn_id;
+    const bool was_active = actor.status != SessionStatus::Idle || !actor.confirmations.empty();
+    bool completed_turn = false;
 
     if (!ev.project_name.empty()) session.project_name = ev.project_name;
     if (!ev.project_path.empty()) session.project_path = ev.project_path;
@@ -220,8 +231,10 @@ void StateManager::handleHookEventLocked(const HookEvent& ev) {
         session.project_name = path.substr(path.find_last_of('/') + 1);
     }
     if (ev.ide) session.ide = ev.ide;
-    // 随机 ID 目录不是项目：显示成"<工具> 对话"（去重仍按完整路径，互不合并）
-    if (looksLikeRandomId(session.project_name))
+    // 随机 ID 目录或无工作区对话不是项目：显示成"<工具> 对话"（去重仍按完整路径，互不合并）
+    if (looksLikeRandomId(session.project_name) ||
+        (session.ide == IdeKind::Antigravity && session.project_path.empty() &&
+         session.project_name == "Unknown"))
         session.project_name = std::string(ideDisplayName(session.ide.value_or(IdeKind::Trae))) + " 对话";
     session.last_event = name;
     session.last_event_time = now;
@@ -243,6 +256,10 @@ void StateManager::handleHookEventLocked(const HookEvent& ev) {
     const auto ide = session.ide.value_or(IdeKind::Trae);
     const bool confirm_tool = (ide == IdeKind::Trae || ide == IdeKind::Qoder) && ev.tool_name &&
         containsStr(bc::kConfirmTools, bc::kConfirmToolsCount, *ev.tool_name);
+    using TraeQuestion = Confirmation::TraeQuestion;
+    const bool trae_question = ide == IdeKind::Trae &&
+        ((name == "Notification" && ev.notification_type == "ask_user_question") ||
+         (name == "PreToolUse" && ask_user_tool && !async_question));
     auto add_confirmation = [&]() {
         if (ev.request_id && actor.resolved_requests.count(*ev.request_id)) return;
         // Claude Code reports one prompt up to three times (ask-user PreToolUse,
@@ -264,7 +281,8 @@ void StateManager::handleHookEventLocked(const HookEvent& ev) {
             ev.message.value_or("需要你的确认");
         if (ide == IdeKind::Trae && !bound_tool && !ev.request_id)
             actor.trae_resumed_tools.clear();
-        if (actor.confirmations.emplace(key, Confirmation{bound_tool, message, async_question}).second) {
+        const auto question = trae_question ? TraeQuestion::Waiting : TraeQuestion::None;
+        if (actor.confirmations.emplace(key, Confirmation{bound_tool, message, async_question, question}).second) {
             ++alert_seq_;
             last_alert_time_ = now;
             // 新请求重新武装提醒：即使上一轮已因无响应被抑制，也重新给两轮
@@ -306,6 +324,15 @@ void StateManager::handleHookEventLocked(const HookEvent& ev) {
             // An old or unmatched completion cannot prove that TRAE moved past
             // an anonymous prompt. Require a new call and its matching finish.
             const bool new_call = actor.pending_tools.count(tool_key) == 0;
+            if (new_call && ide == IdeKind::Trae && !ask_user_tool && !confirm_tool) {
+                // TRAE can report parallel work under the question's own agent ID.
+                // A fresh tool call gives that work priority, even between calls.
+                for (auto& [key, confirmation] : actor.confirmations) {
+                    if (confirmation.trae_question == TraeQuestion::Waiting &&
+                        confirmation.tool_key != tool_key)
+                        confirmation.trae_question = TraeQuestion::Deferred;
+                }
+            }
             if (new_call && ide == IdeKind::Trae &&
                 std::any_of(actor.confirmations.begin(), actor.confirmations.end(), anonymous_trae_confirmation))
                 actor.trae_resumed_tools.insert(tool_key);
@@ -348,7 +375,13 @@ void StateManager::handleHookEventLocked(const HookEvent& ev) {
             actor.finished = true;
         } else if (complete) {
             // Completion notices must not clear a concurrent permission request.
-            if (actor.pending_tools.empty() && actor.confirmations.empty()) actor.status = SessionStatus::Idle;
+            const bool awaiting_confirmation = std::any_of(actor.confirmations.begin(), actor.confirmations.end(),
+                [](const auto& entry) { return entry.second.trae_question != TraeQuestion::Deferred; });
+            if (actor.pending_tools.empty() && !awaiting_confirmation) {
+                actor.confirmations.clear();
+                actor.status = SessionStatus::Idle;
+                completed_turn = ev.notification_type != std::string("idle_prompt");
+            }
         }
         // Ambiguous notifications are informational and never terminate a turn.
     } else if (name == "PermissionResolved") {
@@ -374,6 +407,7 @@ void StateManager::handleHookEventLocked(const HookEvent& ev) {
             for (auto& [key, confirmation] : questions)
                 if (confirmation.asynchronous) actor.confirmations.emplace(key, std::move(confirmation));
             actor.turn_id = ev.turn_id;
+            completed_turn = actor.confirmations.empty();
         }
         actor.finished = true;
         // Interrupt of the main conversation cancels its whole actor tree.
@@ -391,19 +425,44 @@ void StateManager::handleHookEventLocked(const HookEvent& ev) {
 
     if (actor.finished) actor.status = SessionStatus::Idle;
 
-    // Derive the conversation from all actors. A sibling event cannot clear
-    // another actor's pending tool or confirmation, including a parent Stop.
+    if (actor_id.empty()) {
+        if (was_active && completed_turn) {
+            ++completion_seq_;
+            session.completed_until = now + bc::kCompletedDisplayMs;
+        } else if (restart || actor.status != SessionStatus::Idle || name == "Interrupt" || name == "StopFailure") {
+            session.completed_until = 0;
+        }
+    }
+
+    // Keep actor ledgers independent. In TRAE the main agent's question can
+    // wait in the background while an identified child keeps the project busy.
+    const bool trae_child_working = ide == IdeKind::Trae &&
+        std::any_of(session.actors.begin(), session.actors.end(), [](const auto& entry) {
+            const auto& [id, child] = entry;
+            return !id.empty() && !child.finished && (child.status == SessionStatus::Thinking ||
+                   child.status == SessionStatus::ToolUse || !child.pending_tools.empty());
+        });
     session.status = SessionStatus::Idle;
     session.alert_message.reset();
     for (const auto& [id, a] : session.actors) {
-        auto state = !a.confirmations.empty() ? SessionStatus::ConfirmationNeeded :
-                     !a.pending_tools.empty() ? SessionStatus::ToolUse : a.status;
+        const auto confirmation = std::find_if(a.confirmations.begin(), a.confirmations.end(),
+            [&](const auto& entry) {
+                const auto question = entry.second.trae_question;
+                return question == TraeQuestion::None ||
+                    (question == TraeQuestion::Waiting && !(id.empty() && trae_child_working));
+            });
+        const bool needs_confirmation = confirmation != a.confirmations.end();
+        const auto state = needs_confirmation ? SessionStatus::ConfirmationNeeded :
+                           !a.pending_tools.empty() ? SessionStatus::ToolUse : a.status;
         if (dedupPriority(state) > dedupPriority(session.status) ||
             (state == SessionStatus::ToolUse && session.status == SessionStatus::Thinking))
             session.status = state;
-        if (!a.confirmations.empty() && !session.alert_message)
-            session.alert_message = a.confirmations.begin()->second.message;
+        if (needs_confirmation && !session.alert_message)
+            session.alert_message = confirmation->second.message;
     }
+
+    if (session.status == SessionStatus::Idle && now < session.completed_until)
+        session.status = SessionStatus::Completed;
 
     // 真实 hook 会话已覆盖该项目；删除窗口扫描建立的占位会话避免列表重复
     if (!session.project_name.empty()) {
@@ -419,6 +478,7 @@ void StateManager::resetAllToIdle() {
     for (auto& [id, s] : sessions_) {
         s.status = SessionStatus::Idle;
         s.alert_message.reset();
+        s.completed_until = 0;
         s.actors.clear();
         s.interrupted = false;
         s.last_event_time = now;
@@ -461,7 +521,8 @@ void StateManager::recomputeStateLocked() {
     overall_state_ = new_state;
 
     // 脏检查：仅"有意义的快照"变化时才算新版本（不含 lastEventTime/timestamp）
-    const std::string signature = snapshotSignatureLocked() + "|alert:" + std::to_string(alert_seq_);
+    const std::string signature = snapshotSignatureLocked() + "|alert:" + std::to_string(alert_seq_)
+        + "|complete:" + std::to_string(completion_seq_);
     const bool sig_changed = !last_signature_.has_value() || *last_signature_ != signature;
     if (sig_changed) {
         last_signature_ = signature;
@@ -512,7 +573,7 @@ std::vector<StateManager::SessionSnapshot> StateManager::dedupSessionsLocked() c
     }
 
     // 按 (project_name, ide) 折叠同项目多会话（如 Qoder 专家/子代理流），
-    // 优先级 ConfirmationNeeded(3) > Working 系(2) > Idle(1)；同优先级时
+    // 优先级 ConfirmationNeeded(3) > Working 系(2) > Completed(1) > Idle(0)；同优先级时
     // 真实 hook 会话胜过 __window: 占位会话，其余平级对按最近活跃者胜。
     // 仅影响展示快照，内部按 session_id 的跟踪 / 超时清理 / 窗口同步不受影响。
     // 最近活跃者胜的动机（用户实测）：同项目开新对话时，旧会话往往残留
@@ -575,6 +636,7 @@ nlohmann::json StateManager::snapshotJson() {
     return {
         {"overallState", petStateStr(overall_state_)},
         {"alertSeq", alert_seq_},
+        {"completionSeq", completion_seq_},
         // 权威待确认标志：含"提醒两轮无响应后抑制"，设备端据此回落 working
         {"hasConfirmation", has_confirmation_ && !alert_suppressed_},
         {"sessions", arr},
@@ -589,6 +651,7 @@ dutyon::PetStatus StateManager::petStatus() {
     dutyon::PetStatus ps;
     ps.overall_state = petStateStr(overall_state_);
     ps.alert_seq = alert_seq_;
+    ps.completion_seq = completion_seq_;
     for (const auto& s : sessions) {
         dutyon::SessionInfo si;
         si.project_name = s.project_name;
@@ -600,6 +663,21 @@ dutyon::PetStatus StateManager::petStatus() {
     ps.has_confirmation = has_confirmation_ && !alert_suppressed_;
     ps.session_count = (int)ps.sessions.size();
     return ps;
+}
+
+void StateManager::expireCompletedSessions() {
+    std::lock_guard<std::mutex> lk(mtx_);
+    const auto now = nowMs();
+    bool changed = false;
+    for (auto& [id, session] : sessions_) {
+        if (session.completed_until == 0 || now < session.completed_until) continue;
+        session.completed_until = 0;
+        if (session.status == SessionStatus::Completed) {
+            session.status = SessionStatus::Idle;
+            changed = true;
+        }
+    }
+    if (changed) recomputeStateLocked();
 }
 
 void StateManager::cleanupStaleSessions() {
@@ -719,10 +797,10 @@ void StateManager::syncDetectedWindows(const std::vector<DetectedProject>& detec
             // Codex/OpenCode 是 CLI/TUI，没有 GUI 窗口可扫 —— 跳过窗口级
             // 清理，交给 SESSION_TIMEOUT / 进程存活同步
             const std::optional<IdeKind> session_ide = it->second.ide;
-            // Claude Code 同样跳过，但不做进程判活（npm 版跑在 node.exe 里，
-            // 桌面应用也叫 Claude.exe），靠 SessionEnd 与超时清理。
+            // Claude Code / Antigravity 同样跳过（含多形态 App/CLI/IDE 扩展，
+            // 无固定按项目名匹配的顶层窗口），靠结束事件与超时清理。
             if (session_ide == IdeKind::Codex || session_ide == IdeKind::OpenCode ||
-                session_ide == IdeKind::Claude) {
+                session_ide == IdeKind::Claude || session_ide == IdeKind::Antigravity) {
                 window_miss_counts_.erase(id);
                 continue;
             }

@@ -74,7 +74,7 @@ private:
  GetClientRect(hwnd(), &rc);
  const int x0 = S(kPad), x1 = rc.right - S(kPad);
         RECT lede = {x0, S(kLede), x1, S(kLede) + S(48)};
-        dk::drawText(dc, L"登录后每分钟自动备份你的角色、声音和设置，换一台电脑可以从云端恢复。",
+        dk::drawText(dc, L"登录网页所用账号，角色和声音会自动同步。同步后可在「切换形象」中选择角色。",
        lede, f_small_, dk::kDim, DT_LEFT | DT_WORDBREAK);
         static const wchar_t* kLabels[3] = {L"服务器", L"用户名", L"密码"};
         for (int i = 0; i < 3; ++i) {

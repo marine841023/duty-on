@@ -11,6 +11,8 @@
 //   ~/.codex/hooks.json     （Codex，Nested，剥 version 字段，仅已装时）
 //   ~/.claude/settings.json （Claude Code，Nested + shell 字段，仅已装时；
 //      遵循 CLAUDE_CONFIG_DIR）
+//   ~/.gemini/config/hooks.json（Antigravity App / CLI / IDE，顶层具名 hook
+//      "dutyon"，Flat + Matcher 分组混合格式，仅已装时）
 //   ~/.config/opencode/plugins/dutyon-bridge.js（OpenCode JS 插件，仅已装时）
 //
 // 合并逻辑的关键性质（1.x 踩坑沉淀，全部保留）：
@@ -38,6 +40,7 @@ struct InstallResult {
     std::optional<std::string> codex_hooks_path;
     std::optional<std::string> opencode_plugin_path;
     std::optional<std::string> claude_hooks_path;
+    std::optional<std::string> antigravity_hooks_path;
     bool needs_enable = false;
 
     nlohmann::json toJson() const;
@@ -53,6 +56,7 @@ struct InstalledStatus {
     bool codex_hooks_exist = false;
     bool opencode_plugin_exist = false;
     bool claude_hooks_exist = false;
+    bool antigravity_hooks_exist = false;
 
     nlohmann::json toJson() const;
 };

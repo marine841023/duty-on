@@ -24,8 +24,8 @@ namespace dutyon {
 // 单个 IDE 会话（= 项目列表里的一行）
 struct SessionInfo {
     std::string project_name;
-    std::string status;          // "idle"|"working"|"thinking"|"tool-use"|"confirmation-needed"
-    std::string ide;             // "trae"|"qoder"|"cursor"|"codex"|"opencode"|"claude"（可为空）
+    std::string status;          // "idle"|"completed"|"working"|"thinking"|"tool-use"|"confirmation-needed"
+    std::string ide;             // "trae"|"qoder"|"cursor"|"codex"|"opencode"|"claude"|"antigravity"（可为空）
     std::string alert_message;   // 需要确认时的提示文本（可为空）
 };
 
@@ -35,6 +35,7 @@ struct PetStatus {
     int session_count = 0;      // 活跃会话数（sessions 数组长度）
     bool has_confirmation = false; // 有会话处于 confirmation-needed
     uint64_t alert_seq = 0;     // 新确认/定时重提醒序号，旧后端缺省为 0
+    std::optional<uint64_t> completion_seq; // 每个已完成的主会话回合递增，旧后端缺省为空
     // PC 当前角色键（与 UserConfigStore::listModels 的 ModelEntry::key 同格式）；
     // 设备端据此热切换形象，与 PC 设定保持一致。旧版后端无此字段时为空串。
     std::string active_character;

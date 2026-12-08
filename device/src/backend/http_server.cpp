@@ -650,6 +650,15 @@ void HttpServer::registerRoutes() {
                 if (auto it = sa->find(akey); it != sa->end() && it->is_object())
                     audio = *it;
             }
+            // Older paired screens accept flat cache keys. The immutable generation
+            // directory gives each selected take its own key, even across characters.
+            for (auto& value : audio) {
+                if (!value.is_string()) continue;
+                const auto name = value.get<std::string>();
+                const auto slash = name.find('/');
+                if (name.rfind("gen_", 0) == 0 && slash != std::string::npos)
+                    value = name.substr(0, slash) + fs::u8path(name).extension().u8string();
+            }
             j["activeAudio"] = std::move(audio);
             // 状态动作覆盖（PC「动作设定」）：仅下发当前角色的一份
             // {状态: [组, 序号]}，设备端据此与 PC 保持一致；旧版设备忽略未知字段
@@ -769,14 +778,30 @@ void HttpServer::registerRoutes() {
             res.set_content("home dir unavailable", "text/plain");
             return;
         }
-        const fs::path file_path = fs::path(home) / ".dutyon" / "animations" / name;
+        const auto leaf = fs::u8path(name);
+        if (leaf.has_parent_path() || leaf.has_root_name() || name.find_first_of("\\:") != std::string::npos) {
+            res.status = 400;
+            return;
+        }
+        const auto root = fs::path(home) / ".dutyon" / "animations";
+        fs::path file_path = root / leaf;
+        const auto ext = leaf.extension().u8string();
+        if (name.rfind("gen_", 0) == 0 && (ext == ".wav" || ext == ".mp3" || ext == ".ogg" || ext == ".flac" || ext == ".m4a")) {
+            // Resolve the screen's flat key only to known action basenames.
+            const auto dir = root / leaf.stem();
+            for (const auto action : {u8"桌宠上线", u8"空闲中", u8"忙碌中", u8"需要确认"}) {
+                const auto path = dir / fs::u8path(action + leaf.extension().u8string());
+                std::error_code ec;
+                if (fs::is_regular_file(path, ec)) { file_path = path; break; }
+            }
+        }
         if (auto bytes = readFileIfExists(file_path)) {
             // 动画文件现支持 GIF/PNG/JPG（自定义角色静态图）；按扩展名给 MIME
             std::string ext = file_path.extension().string();
             for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
             const char* mime = ext == ".png"  ? "image/png"
                                : ext == ".jpg" || ext == ".jpeg" ? "image/jpeg"
-                                                                 : "image/gif";
+                               : ext == ".gif" ? "image/gif" : mimeForExtension(ext.substr(ext.empty() ? 0 : 1));
             res.status = 200;
             res.set_content(*bytes, mime);
         } else {

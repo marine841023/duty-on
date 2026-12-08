@@ -815,6 +815,7 @@ int main() {
 
 #ifndef _WIN32
     // 提示音边沿检测基准（首帧仅记录不发声，避免开机误报）
+    std::optional<uint64_t> snd_prev_completion_seq;
     std::string snd_prev_overall;
     bool snd_prev_confirm = false;
     uint64_t snd_prev_alert_seq = 0;
@@ -1076,6 +1077,7 @@ int main() {
 #ifdef _WIN32
     WindowsAudioPlayer pc_audio;
     std::vector<WindowsAudioPlayer::Output> pc_audio_outputs;
+    uint64_t pc_audio_previous_completion = 0;
     std::string pc_audio_previous_state;
     uint64_t pc_audio_previous_alert = 0;
     bool pc_audio_had_confirmation = false;
@@ -1232,7 +1234,7 @@ int main() {
             auto it = cfg.state_audio.find(cid);
             if (it == cfg.state_audio.end()) return {};
             auto f = it->second.find(state);
-            return f == it->second.end() ? std::string() : f->second;
+            return f == it->second.end() ? std::string() : std::filesystem::u8path(f->second).filename().u8string();
         }
         // stateaudio:<state> —— 当前活动角色绑定的音频文件名
         //（动作设定页 / 声音管理页；键可能是含冒号的模型 URL，
@@ -1241,7 +1243,7 @@ int main() {
             auto it = cfg.state_audio.find(cfg.active_character_id);
             if (it == cfg.state_audio.end()) return {};
             auto f = it->second.find(id.substr(11));
-            return f == it->second.end() ? std::string() : f->second;
+            return f == it->second.end() ? std::string() : std::filesystem::u8path(f->second).filename().u8string();
         }
         return {};
     };
@@ -1416,7 +1418,7 @@ int main() {
                                   const std::string& state,
                                   const std::string& src) -> bool {
         namespace fs = std::filesystem;
-        std::string ext = fs::path(src).extension().string();
+        std::string ext = fs::u8path(src).extension().string();
         for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
         if (ext != ".wav" && ext != ".mp3" && ext != ".ogg" &&
             ext != ".flac" && ext != ".m4a") {
@@ -1436,10 +1438,10 @@ int main() {
             std::chrono::system_clock::now().time_since_epoch()).count();
         const std::string fname =
             "audio_" + safe + "_" + state + "_" + std::to_string(ms) + ext;
-        const fs::path dst = fs::path(UserConfigStore::animationsDir()) / fname;
+        const fs::path dst = fs::u8path(UserConfigStore::animationsDir()) / fname;
         std::error_code ec;
         fs::create_directories(dst.parent_path(), ec);
-        fs::copy_file(fs::path(src), dst,
+        fs::copy_file(fs::u8path(src), dst,
                       fs::copy_options::overwrite_existing, ec);
         if (ec) {
             dutyon::dk::messageBox(pet_hwnd, L"文件复制失败，请重试", L"Duty On",
@@ -1451,8 +1453,8 @@ int main() {
             auto fit = kit->second.find(state);
             if (fit != kit->second.end() && fit->second != fname) {
                 std::error_code ec2;  // 旧文件删除失败不阻塞流程
-                fs::remove(fs::path(UserConfigStore::animationsDir()) /
-                               fit->second,
+                fs::remove(fs::u8path(UserConfigStore::animationsDir()) /
+                               fs::u8path(fit->second),
                            ec2);
             }
         }
@@ -1491,7 +1493,7 @@ int main() {
         return std::string();
     };
 
-    auto play_pc_state_audio = [&](const std::string& state) {
+    auto play_pc_state_audio = [&](const std::string& state, uint64_t queued_repeats = 0) {
         std::string path;
         const auto character = cfg.state_audio.find(cfg.active_character_id);
         if (character != cfg.state_audio.end()) {
@@ -1506,7 +1508,9 @@ int main() {
         }
         if (!path.empty()) {
             pc_audio.setVolume(cfg.pc_audio_volume);
-            pc_audio.play(path, backend.deviceOnline() ? std::string() : cfg.pc_audio_output);
+            const auto endpoint = backend.deviceOnline() ? std::string() : cfg.pc_audio_output;
+            if (queued_repeats > 0) pc_audio.enqueue(path, endpoint, queued_repeats);
+            else pc_audio.play(path, endpoint);
         }
     };
 
@@ -1966,9 +1970,9 @@ int main() {
                             if (fit != kit->second.end()) {
                                 std::error_code ec;
                                 std::filesystem::remove(
-                                    std::filesystem::path(
+                                    std::filesystem::u8path(
                                         UserConfigStore::animationsDir()) /
-                                        fit->second,
+                                        std::filesystem::u8path(fit->second),
                                     ec);
                             }
                         }
@@ -2000,9 +2004,9 @@ int main() {
                         if (fit != kit->second.end()) {
                             std::error_code ec;
                             std::filesystem::remove(
-                                std::filesystem::path(
+                                std::filesystem::u8path(
                                     UserConfigStore::animationsDir()) /
-                                    fit->second,
+                                    std::filesystem::u8path(fit->second),
                                 ec);
                         }
                     }
@@ -2148,6 +2152,7 @@ int main() {
                             {L"Codex", "codexHooksExist"},
                             {L"OpenCode", "opencodePluginExist"},
                             {L"Claude Code", "claudeHooksExist"},
+                            {L"Antigravity", "antigravityHooksExist"},
                         };
                         msg = on("bridgeExists") ? L""
                                                  : L"桥接脚本缺失，请重新安装 "
@@ -2660,17 +2665,22 @@ int main() {
                 (!pc_audio_had_confirmation || current_status.alert_seq != pc_audio_previous_alert)) {
                 sound = "alert";
             } else if (!pc_audio_previous_state.empty() && state != pc_audio_previous_state) {
-                if (state == "working" || (state == "sleeping" && pc_audio_previous_state == "working"))
-                    sound = state;
+                if (state == "working") sound = state;
             }
             pc_audio_had_confirmation = current_status.has_confirmation;
             pc_audio_previous_alert = current_status.alert_seq;
             pc_audio_previous_state = state;
-            if (!sound.empty() && !cfg.sound_mute) {
-                const auto muted = cfg.state_audio_muted.find(cfg.active_character_id + ":" + sound);
+            const auto completion_seq = current_status.completion_seq.value_or(0);
+            const auto completed = completion_seq - pc_audio_previous_completion;
+            pc_audio_previous_completion = completion_seq;
+            auto queue_sound = [&](const std::string& key, uint64_t repeats) {
+                if (cfg.sound_mute) return;
+                const auto muted = cfg.state_audio_muted.find(cfg.active_character_id + ":" + key);
                 if (muted == cfg.state_audio_muted.end() || !muted->second)
-                    play_pc_state_audio(sound);
-            }
+                    play_pc_state_audio(key, repeats);
+            };
+            if (!sound.empty()) queue_sound(sound, 1);
+            if (completed) queue_sound("sleeping", completed);
 #else
             // PC 下发的"重新配网"指令（换 WiFi 场景）：序号变化才执行（ack
             // 已由 ApiClient 发出）——清 Wi-Fi 凭据回配网模式，wifi 状态机
@@ -2825,23 +2835,42 @@ int main() {
             if (!alert_muted && current_status.has_confirmation &&
                 (!snd_seen || !snd_prev_confirm || current_status.alert_seq != snd_prev_alert_seq))
                 sound_player.play(SoundPlayer::Event::Reminder);
+            auto audio_muted = [&](const std::string& key) {
+                const auto& muted = current_status.sound_muted_states;
+                return current_status.sound_mute ||
+                    std::find(muted.begin(), muted.end(), key) != muted.end();
+            };
+            auto has_state_audio = [&](const std::string& key) {
+                auto a = current_status.active_audio.find(key);
+                return a != current_status.active_audio.end() && !a->second.empty();
+            };
+            auto play_bound_audio = [&](const std::string& key, uint64_t repeats = 1) {
+                const auto& file = current_status.active_audio.at(key);
+                const auto dst = UserConfigStore::animationsDir() + "/" + file;
+                std::error_code ec;
+                if (!std::filesystem::exists(dst, ec) && !api.downloadAnimation(file, dst)) {
+                    fprintf(stderr, "[Sound] download %s failed\n", file.c_str());
+                    return false;
+                }
+                sound_player.playFile(dst, repeats, key == "sleeping");
+                return true;
+            };
+            if (const auto seq = current_status.completion_seq) {
+                if (snd_prev_completion_seq && *seq > *snd_prev_completion_seq && !audio_muted("sleeping")) {
+                    const auto completed = *seq - *snd_prev_completion_seq;
+                    if (!has_state_audio("sleeping") || !play_bound_audio("sleeping", completed))
+                        sound_player.play(SoundPlayer::Event::TaskEnd, completed);
+                }
+            }
+            snd_prev_completion_seq = current_status.completion_seq;
             if (snd_seen) {
-                // 状态音频就绪判定：未完全静音、该状态未被单独静音、有绑定
-                auto has_state_audio = [&](const std::string& st) {
-                    if (current_status.sound_mute) return false;
-                    for (const auto& m : current_status.sound_muted_states)
-                        if (m == st) return false;
-                    auto a = current_status.active_audio.find(st);
-                    return a != current_status.active_audio.end() &&
-                           !a->second.empty();
-                };
                 if (snd_prev_overall != current_status.overall_state) {
                     if (current_status.overall_state == "working") {
-                        if (!has_state_audio("working"))
+                        if (!audio_muted("working") && !has_state_audio("working"))
                             sound_player.play(SoundPlayer::Event::TaskStart);
-                    } else if (snd_prev_overall == "working" &&
+                    } else if (!current_status.completion_seq && snd_prev_overall == "working" &&
                                current_status.overall_state == "sleeping") {
-                        if (!has_state_audio("sleeping"))
+                        if (!audio_muted("sleeping") && !has_state_audio("sleeping"))
                             sound_player.play(SoundPlayer::Event::TaskEnd);
                     }
                 }
@@ -3074,31 +3103,10 @@ int main() {
                     // 状态音频：切换到的状态绑定了音频且未被静音 → 文件缺失
                     // 时从 PC 补下（首次 ~1s），随后后台线程播放。相框模式
                     // 不进入本分支（不响应任务状态，自然静音）
-                    if (!current_status.sound_mute) {
-                        bool st_muted = false;
-                        for (const auto& m : current_status.sound_muted_states)
-                            if (m == current_status.overall_state) {
-                                st_muted = true;
-                                break;
-                            }
-                        auto a = current_status.active_audio.find(
-                            current_status.overall_state);
-                        if (!st_muted && a != current_status.active_audio.end() &&
-                            !a->second.empty()) {
-                            const std::string dst =
-                                UserConfigStore::animationsDir() + "/" +
-                                a->second;
-                            std::error_code aec;
-                            if (!std::filesystem::exists(dst, aec) &&
-                                !api.downloadAnimation(a->second, dst)) {
-                                fprintf(stderr,
-                                        "[Sound] download %s failed\n",
-                                        a->second.c_str());
-                            } else {
-                                sound_player.playFile(dst);
-                            }
-                        }
-                    }
+                    const auto& key = current_status.overall_state;
+                    if (!(key == "sleeping" && current_status.completion_seq) &&
+                        !audio_muted(key) && has_state_audio(key))
+                        play_bound_audio(key);
 #endif
                 }
             }
@@ -3107,6 +3115,9 @@ int main() {
             current_metrics = *m;
             has_metrics = true;
             ui.pushMetrics(current_metrics);  // 折线图历史（约 1.5s 一个样本）
+#ifdef _WIN32
+            if (window->isDedicatedDisplay()) task_panel.pushSecondaryMetrics(current_metrics);
+#endif
         }
 
 #ifdef _WIN32
@@ -3134,15 +3145,18 @@ int main() {
         // 菜单内容超出常规窗口高时，窗口向上增高的量（角色/状态栏同步
         // 下移，宠物屏幕位置不变）；仅在下方非吸附分支内计算，其余情况为 0
         float menu_top_offset = 0.0f;
-        secondary_layout = window->isDedicatedDisplay()
-            ? secondaryDisplayLayout(window->width(), window->height(), secondary_settings())
+        const bool dedicated_display = window->isDedicatedDisplay();
+        const auto display_settings = secondary_settings();
+        secondary_layout = dedicated_display
+            ? secondaryDisplayLayout(window->width(), window->height(), display_settings)
             : SecondaryDisplayLayout{};
-        backend.setSecondaryMonitorActive(window->isVisible() &&
-            secondary_layout.metrics != SecondaryMetrics::Hidden);
+        const bool show_secondary_metrics = dedicated_display && display_settings.show_metrics;
+        backend.setSecondaryMonitorActive(window->isVisible() && show_secondary_metrics);
+        const bool show_header_metrics = show_secondary_metrics && secondary_layout.metrics == SecondaryMetrics::Hidden;
         if (window->isDedicatedDisplay()) {
             const auto& pet = secondary_layout.pet;
             dedicated_layout = task_panel.screenLayout(cfg.device_mode, pet.w, pet.h,
-                (int)current_status.sessions.size(), 0.0f, true);
+                (int)current_status.sessions.size(), 0.0f, true, show_header_metrics);
             dedicated_canvas_x = (float)(pet.x + dedicated_layout.character_x);
             dedicated_canvas_y = (float)(pet.y + pet.h - dedicated_layout.character_y -
                                          dedicated_layout.character_h);
@@ -3440,7 +3454,8 @@ int main() {
             if (window->isDedicatedDisplay()) {
                 const auto& pet = secondary_layout.pet;
                 set_secondary_region(pet);
-                task_panel.renderScreen(current_status, cfg.device_mode, pet.w, pet.h, dedicated_layout);
+                task_panel.renderScreen(current_status, cfg.device_mode, pet.w, pet.h, dedicated_layout,
+                    0.0, 0, true, true, show_header_metrics && has_metrics ? &current_metrics : nullptr);
                 if (secondary_layout.metrics != SecondaryMetrics::Hidden) {
                     const auto& monitor = secondary_layout.monitor;
                     set_secondary_region(monitor);

@@ -35,15 +35,21 @@ write_log() {
 
 write_log "INVOKED pid=$$"
 
-# IDE kind ("trae" / "qoder" / "cursor") passed as $1 by the installed hook
-# command. Cursor's stdin payload carries no event name, so its installed
-# commands bake it into $2 (normalized below).
+# IDE kind ("trae" / "qoder" / "cursor" / "codex" / "claude" / "antigravity")
+# passed as $1 by the installed hook command. Cursor/Antigravity pass the event
+# in $2 so observer stdout responses are emitted immediately.
 ide="${1:-}"
 hook_event="${2:-}"
 if [ "$ide" = "cursor" ]; then
   case "$hook_event" in
     preToolUse|subagentStart) printf '%s\n' '{"permission":"allow"}' ;;
     beforeSubmitPrompt) printf '%s\n' '{"continue":true}' ;;
+  esac
+elif [ "$ide" = "antigravity" ]; then
+  case "$hook_event" in
+    PreToolUse) printf '%s\n' '{"decision":"allow"}' ;;
+    Stop) printf '%s\n' '{"decision":"stop"}' ;;
+    *) printf '%s\n' '{}' ;;
   esac
 fi
 
@@ -107,6 +113,68 @@ print(json.dumps(e, separators=(",", ":")))
   else
     write_log "cursor payload patch skipped (no jq/python3)"
   fi
+elif [ "$ide" = "antigravity" ]; then
+  patched=""
+  if command -v jq >/dev/null 2>&1; then
+    patched=$(printf '%s' "$stdin_text" | jq -c --arg ev "$hook_event" '
+      def map_ev($raw; $err; $reason):
+        if $raw == "PreInvocation" then "PreModelRequest"
+        elif $raw == "PostInvocation" then "PostModelRequest"
+        elif $raw == "PostToolUse" then (if ($err | type == "string" and length > 0) then "PostToolUseFailure" else "PostToolUse" end)
+        elif $raw == "Stop" then (
+          if $reason == "USER_CANCELED" then "Interrupt"
+          elif ($reason == "ERROR" or $reason == "MAX_INVOCATIONS" or $reason == "MAX_FORCED_INVOCATIONS" or $reason == "MAX_TOKEN_BUDGET_EXCEEDED" or $reason == "TERMINAL_CUSTOM_HOOK") then "StopFailure"
+          else "Stop" end
+        )
+        else $raw end;
+      (if ($ev | length > 0) then $ev else (.hookEventName // .hook_event_name // "") end) as $raw
+      | .hook_event_name = map_ev($raw; .error; .terminationReason)
+      | .session_id = (.conversationId // .session_id // "")
+      | (if (.workspacePaths | type == "array" and length > 0) then .project_path = (.project_path // .workspacePaths[0]) else . end)
+      | (if (.toolCall.name | type == "string" and length > 0) then .tool_name = .toolCall.name else . end)
+      | (if (.toolCall.id | type == "string" and length > 0) then .tool_use_id = .toolCall.id else . end)
+    ' 2>/dev/null)
+  elif command -v python3 >/dev/null 2>&1; then
+    patched=$(printf '%s' "$stdin_text" | EV="$hook_event" python3 -c '
+import json, os, sys
+e = json.load(sys.stdin)
+raw = os.environ.get("EV") or e.get("hookEventName") or e.get("hook_event_name") or ""
+if raw == "PreInvocation":
+    ev = "PreModelRequest"
+elif raw == "PostInvocation":
+    ev = "PostModelRequest"
+elif raw == "PostToolUse":
+    ev = "PostToolUseFailure" if isinstance(e.get("error"), str) and e["error"].strip() else "PostToolUse"
+elif raw == "Stop":
+    reason = e.get("terminationReason") or ""
+    if reason == "USER_CANCELED":
+        ev = "Interrupt"
+    elif reason in ("ERROR", "MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED", "TERMINAL_CUSTOM_HOOK"):
+        ev = "StopFailure"
+    else:
+        ev = "Stop"
+else:
+    ev = raw
+e["hook_event_name"] = ev
+if e.get("conversationId"):
+    e["session_id"] = e["conversationId"]
+ws = e.get("workspacePaths")
+if isinstance(ws, list) and ws and not e.get("project_path"):
+    e["project_path"] = ws[0]
+tc = e.get("toolCall") or {}
+if isinstance(tc, dict):
+    if tc.get("name"):
+        e["tool_name"] = tc["name"]
+    if tc.get("id"):
+        e["tool_use_id"] = tc["id"]
+print(json.dumps(e, separators=(",", ":")))
+' 2>/dev/null)
+  fi
+  if [ -n "$patched" ]; then
+    stdin_text="$patched"
+  else
+    write_log "antigravity payload patch skipped (no jq/python3)"
+  fi
 fi
 
 # Resolve project dir from the event, then the matching IDE environment.
@@ -121,6 +189,7 @@ elif command -v python3 >/dev/null 2>&1; then
 fi
 if [ -z "$project_dir" ]; then
   case "$ide" in
+    antigravity) project_dir="" ;;
     claude) project_dir="$CLAUDE_PROJECT_DIR" ;;
     codex) project_dir="$CODEX_PROJECT_DIR" ;;
     cursor) project_dir="$CURSOR_PROJECT_DIR" ;;

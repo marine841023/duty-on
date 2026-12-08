@@ -58,6 +58,112 @@ void traeConfirmationTests() {
     check(status(sm) == "confirmation-needed", "explicit parallel permission must survive TRAE fallback");
     send("PostToolUse", "parallel");
     check(status(sm) == "thinking", "anonymous TRAE prompt must clear after same actor resumes");
+
+    sm.resetAllToIdle();
+    auto question = event("Notification", "trae-session", "", "question-call");
+    question.ide = IdeKind::Trae;
+    question.agent_id = "solo_agent";
+    question.notification_type = "ask_user_question";
+    question.message = "Agent is waiting for your answer";
+    send("UserPromptSubmit", "", "solo_agent");
+    send("PreToolUse", "earlier-call", "solo_agent");
+    sm.handleHookEvent(question);
+    send("PreToolUse", "earlier-call", "solo_agent");
+    send("PostToolUse", "earlier-call", "solo_agent");
+    check(status(sm) == "confirmation-needed", "work already running when TRAE asked must not hide the question");
+    send("PreToolUse", "next-call", "solo_agent");
+    check(status(sm) == "tool-use" && !sm.petStatus().has_confirmation &&
+              sm.snapshotJson()["sessions"].at(0)["alertMessage"].is_null(),
+          "TRAE's fresh call under the same agent must take over the question display and alert");
+    send("PostToolUse", "next-call", "solo_agent");
+    const auto alert_seq = sm.petStatus().alert_seq;
+    sm.handleHookEvent(question);
+    check(status(sm) == "thinking" && sm.petStatus().alert_seq == alert_seq,
+          "between tools, a repeated TRAE question must not restore a stale alert");
+    question.notification_type = "idle_prompt";
+    question.tool_use_id.reset();
+    sm.handleHookEvent(question);
+    check(status(sm) == "idle", "a deferred TRAE question must not prevent the turn from ending");
+
+    question.notification_type = "ask_user_question";
+    question.tool_use_id = "another-question";
+    send("UserPromptSubmit", "", "solo_agent");
+    sm.handleHookEvent(question);
+    send("SubagentStart", "", "child-agent");
+    check(status(sm) == "thinking" && !sm.petStatus().has_confirmation,
+          "an active TRAE child must take priority over its parent's question");
+    send("PreToolUse", "child-work", "child-agent");
+    check(status(sm) == "tool-use", "TRAE child work must display as executing");
+    send("PermissionRequest", "child-permission", "child-agent");
+    check(status(sm) == "confirmation-needed", "the child's actual permission request must still alert");
+    send("PostToolUse", "child-permission", "child-agent");
+    send("SubagentStop", "", "child-agent");
+    check(status(sm) == "confirmation-needed", "an unanswered TRAE question must show after the child stops");
+}
+
+void completionTests() {
+    uint64_t now = 100000;
+    StateManager sm([&] { return now; });
+    auto send = [&](const char* name, const char* sid) { sm.handleHookEvent(event(name, sid)); };
+    auto sequence = [&] { return sm.petStatus().completion_seq.value(); };
+
+    // The UI deduplicates sessions from the same project. Their completion
+    // messages must still be separate, including between successive polls.
+    send("UserPromptSubmit", "first");
+    send("UserPromptSubmit", "second");
+    const auto before_first = sm.version();
+    send("Stop", "first");
+    check(sequence() == 1 && sm.petStatus().overall_state == "working" && sm.version() > before_first,
+          "the first parallel task must complete while the pet still shows working");
+    send("Stop", "first");
+    check(sequence() == 1, "a duplicate stop must not announce completion again");
+
+    now += 10000;
+    sm.expireCompletedSessions();
+    send("UserPromptSubmit", "third");
+    send("Stop", "second");
+    auto notification = event("Notification", "third");
+    notification.notification_type = "task_complete";
+    sm.handleHookEvent(notification);
+    send("Stop", "third");
+    check(sequence() == 3 && sm.snapshotJson()["completionSeq"] == 3,
+          "polling must retain both finishes and deduplicate notification followed by stop");
+
+    check(status(sm) == "completed" && sm.petStatus().sessions.at(0).status == "completed",
+          "local and network snapshots must display a recent completion");
+    now += 20000;
+    sm.expireCompletedSessions();
+    check(status(sm) == "completed", "an earlier finish expiring must leave newer completions visible");
+    const auto completed_version = sm.version();
+    now += 9999;
+    sm.expireCompletedSessions();
+    check(status(sm) == "completed" && sm.version() == completed_version, "keep completed for the full 30 seconds");
+    ++now;
+    sm.expireCompletedSessions();
+    check(status(sm) == "idle" && sm.version() > completed_version && sequence() == 3,
+          "expiry must publish idle without a hook or another completion sound");
+
+    send("UserPromptSubmit", "third");
+    send("Stop", "third");
+    check(sequence() == 4, "the next turn in the same session must also announce completion");
+    send("UserPromptSubmit", "third");
+    now += 30000;
+    sm.expireCompletedSessions();
+    check(status(sm) == "thinking", "new work must supersede the previous completion window");
+    send("UserPromptSubmit", "cancelled");
+    send("Interrupt", "cancelled");
+    send("UserPromptSubmit", "closed");
+    send("SessionEnd", "closed");
+    send("UserPromptSubmit", "failed");
+    send("StopFailure", "failed");
+    send("UserPromptSubmit", "parent");
+    auto child = event("SubagentStart", "parent");
+    child.agent_id = "child";
+    sm.handleHookEvent(child);
+    child.hook_event_name = "Stop";
+    sm.handleHookEvent(child);
+    sm.resetAllToIdle();
+    check(sequence() == 4, "cancelling, closing, failing, ending a child or resetting must not complete a task");
 }
 
 void stateTests() {
@@ -264,7 +370,7 @@ void actorTests() {
     sm.handleHookEvent(cursor);
     cursor.hook_event_name = "Stop"; cursor.agent_id.reset();
     sm.handleHookEvent(cursor);
-    check(status(sm) == "idle", "Cursor lifecycle without pairable stop must not leave ghost work");
+    check(status(sm) == "completed", "Cursor lifecycle without pairable stop must not leave ghost work");
 
     sm.resetAllToIdle();
     send("UserPromptSubmit");
@@ -311,7 +417,7 @@ void claudeTests() {
     check(status(sm) == "tool-use", "main Stop must not hide a running Claude subagent");
     send("PostToolUse", "Bash", "c1", "worker");
     send("SubagentStop", "", "", "worker");
-    check(status(sm) == "idle", "finished subagent and main turn must be idle");
+    check(status(sm) == "completed", "recently completed main turn must show after its child finishes");
     send("PreToolUse", "Bash", "wake");
     check(status(sm) == "tool-use", "Claude turn started without a prompt (background wake-up) must show work");
     send("StopFailure");
@@ -353,6 +459,89 @@ void claudeTests() {
     sm.syncDetectedWindows({{"shop", IdeKind::Qoder}});
     for (int i = 0; i < 3; ++i) sm.syncDetectedWindows({});
     check(sm.sessionCount() == 0, "closing a window that was seen still removes its session");
+}
+
+void antigravityTests() {
+    uint64_t now = 100000;
+    StateManager sm([&] { return now; });
+    auto send = [&](const std::string& name, const std::string& sid = "agy-1",
+                    const std::string& tool = "", const std::string& call = "",
+                    const std::string& path = "D:/work/demo", const std::string& project = "demo") {
+        HookEvent e;
+        e.session_id = sid;
+        e.hook_event_name = name;
+        e.project_path = path;
+        e.project_name = project;
+        e.ide = IdeKind::Antigravity;
+        if (!tool.empty()) e.tool_name = tool;
+        if (!call.empty()) e.tool_use_id = call;
+        sm.handleHookEvent(e);
+    };
+    check(ideKindFromStr("antigravity") == IdeKind::Antigravity, "antigravity must be a known IDE kind");
+    send("SessionStart");
+    check(status(sm) == "idle", "Antigravity SessionStart must begin idle");
+    check(sm.snapshotJson()["sessions"][0]["ide"] == "antigravity", "session must be badged as Antigravity");
+
+    // Turn 1: PreInvocation -> tool -> ask_question alert -> answer -> PostInvocation -> Stop
+    send("PreModelRequest");
+    check(status(sm) == "thinking", "Antigravity PreInvocation must transition to thinking");
+    send("PreToolUse", "agy-1", "run_command", "t1");
+    check(status(sm) == "tool-use", "Antigravity PreToolUse must transition to tool-use");
+    send("PostToolUse", "agy-1", "run_command", "t1");
+    check(status(sm) == "thinking", "Antigravity PostToolUse must return to thinking");
+
+    const auto seq0 = sm.petStatus().alert_seq;
+    send("PreToolUse", "agy-1", "ask_question", "q1");
+    check(status(sm) == "confirmation-needed", "Antigravity ask_question must alert");
+    check(sm.petStatus().alert_seq == seq0 + 1, "ask_question must increment alertSeq");
+    send("PostToolUse", "agy-1", "ask_question", "q1");
+    check(status(sm) == "thinking", "answering ask_question must clear alert");
+
+    send("PostModelRequest");
+    check(status(sm) == "thinking", "Antigravity PostInvocation keeps session thinking");
+    const auto comp0 = sm.petStatus().completion_seq.value_or(0);
+    send("Stop");
+    check(status(sm) == "completed", "Antigravity Stop must mark turn completed");
+    check(sm.petStatus().completion_seq.value_or(0) == comp0 + 1, "Stop must increment completionSeq");
+
+    // Turn 2: no UserPromptSubmit in Antigravity; PreInvocation starts the new turn
+    send("PreModelRequest");
+    check(status(sm) == "thinking", "Antigravity second turn must wake on PreInvocation after Stop");
+    send("Stop");
+    check(sm.petStatus().completion_seq.value_or(0) == comp0 + 2, "second turn Stop must increment completionSeq");
+
+    // Turn 3: user cancel (Interrupt) must clear confirmation, then next PreInvocation wakes again
+    send("PreModelRequest");
+    send("PreToolUse", "agy-1", "ask_question", "q2");
+    check(status(sm) == "confirmation-needed", "ask_question on turn 3 must alert");
+    send("Interrupt");
+    check(status(sm) == "idle", "Antigravity USER_CANCELED must return to idle without completion");
+    check(sm.petStatus().completion_seq.value_or(0) == comp0 + 2, "canceled turn must not count as completed");
+    send("PreModelRequest");
+    check(status(sm) == "thinking", "Antigravity must resume on PreInvocation after Interrupt");
+
+    // Turn 4: StopFailure -> idle, then PreToolUse directly wakes next turn
+    send("StopFailure");
+    check(status(sm) == "idle", "Antigravity error stop must return to idle");
+    send("PreToolUse", "agy-1", "read_file", "t2");
+    check(status(sm) == "tool-use", "Antigravity PreToolUse after StopFailure must show work");
+
+    // Window scan and CLI liveness must not evict Antigravity sessions
+    for (int i = 0; i < 3; ++i) sm.syncDetectedWindows({});
+    CliLiveness absent; absent.scan_succeeded = true;
+    sm.syncCliLiveness(absent);
+    sm.syncCliLiveness(absent);
+    check(sm.sessionCount() == 1, "Antigravity sessions must survive window and CLI scans");
+
+    // Workspace-less conversation shows friendly Chinese fallback instead of "Unknown"
+    send("PreModelRequest", "agy-noworkspace", "", "", "", "");
+    const auto snap = sm.snapshotJson();
+    bool found_fallback = false;
+    for (const auto& s : snap["sessions"]) {
+        if (s["sessionId"] == "agy-noworkspace" && s["projectName"] == "Antigravity 对话")
+            found_fallback = true;
+    }
+    check(found_fallback, "workspace-less Antigravity chat must use friendly display name");
 }
 
 // 提醒两轮上限：首轮 + 一次重提醒后仍无响应 -> 抑制 alert 回落 working；
@@ -450,6 +639,80 @@ void claudeInstallerTests(const std::string& hooks, const fs::path& home) {
           "Claude reinstall must not rewrite settings.json");
 }
 
+// Antigravity stores named hooks at top level in ~/.gemini/config/hooks.json.
+void antigravityInstallerTests(const std::string& hooks, const fs::path& home) {
+    const auto path = home / ".gemini" / "config" / "hooks.json";
+    check(!fs::exists(path) && !fs::exists(home / ".gemini"),
+          "Antigravity must not be configured when absent");
+    check(!isHooksInstalled().antigravity_hooks_exist,
+          "Antigravity status must be false when absent");
+
+    fs::create_directories(path.parent_path());
+    json user_linter = {{"PostToolUse", json::array({{{"matcher", "edit_file"},
+        {"hooks", json::array({{{"type", "command"}, {"command", "./lint.sh"}}})}}})}};
+    json disabled_gate = {{"enabled", false}, {"PreToolUse", json::array({{{"matcher", "run_command"},
+        {"hooks", json::array({{{"type", "command"}, {"command", "./gate.sh"}}})}}})}};
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << "\xEF\xBB\xBF" << json({{"my-linter", user_linter}, {"safety-gate", disabled_gate}}).dump(2);
+    }
+
+    const auto r = installHooks(hooks);
+    check(r.success && r.antigravity_hooks_path.has_value(),
+          "install with Antigravity present succeeds");
+    const auto installed = readJson(path);
+    check(installed["my-linter"] == user_linter && installed["safety-gate"] == disabled_gate,
+          "other top-level Antigravity hooks must be preserved");
+    check(installed.contains("dutyon") && installed["dutyon"].is_object(),
+          "Antigravity hooks.json must contain top-level dutyon hook");
+    const auto& dutyon = installed["dutyon"];
+    for (const auto* ev : bc::kAntigravityFlatHookEvents) {
+        check(dutyon.contains(ev) && dutyon[ev].is_array() && dutyon[ev].size() == 1,
+              "Antigravity flat event must contain one handler");
+        const auto& handler = dutyon[ev][0];
+        const auto cmd = handler["command"].get<std::string>();
+        check(cmd.find("-Ide antigravity") != std::string::npos &&
+              cmd.find(std::string("-HookEvent ") + ev) != std::string::npos,
+              "Antigravity flat hook command must identify ide and event");
+    }
+    for (const auto* ev : bc::kAntigravityToolHookEvents) {
+        check(dutyon.contains(ev) && dutyon[ev].is_array() && dutyon[ev].size() == 1,
+              "Antigravity tool event must contain one matcher group");
+        check(dutyon[ev][0]["matcher"] == "*", "Antigravity tool hook must match all tools");
+        const auto& handler = dutyon[ev][0]["hooks"][0];
+        const auto cmd = handler["command"].get<std::string>();
+        check(cmd.find("-Ide antigravity") != std::string::npos &&
+              cmd.find(std::string("-HookEvent ") + ev) != std::string::npos,
+              "Antigravity tool hook command must identify ide and event");
+    }
+    check(isHooksInstalled().antigravity_hooks_exist,
+          "status must report Antigravity hooks installed");
+    const auto mtime = fs::last_write_time(path);
+    check(installHooks(hooks).success && fs::last_write_time(path) == mtime,
+          "Antigravity reinstall must be idempotent without rewriting hooks.json");
+
+    // Disabled dutyon hook or unrelated description text must not count as active
+    json disabled = installed;
+    disabled["dutyon"]["enabled"] = false;
+    writeJson(path, disabled);
+    check(!isHooksInstalled().antigravity_hooks_exist,
+          "disabled Antigravity hook must not report as installed");
+    writeJson(path, {{"note", {{"description", ".dutyon/hooks/trae-hook-bridge.ps1"}}}});
+    check(!isHooksInstalled().antigravity_hooks_exist,
+          "non-event text in Antigravity hooks.json is not an installed hook");
+
+    // Invalid JSON must be backed up and rebuilt cleanly
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << "{invalid antigravity json";
+    }
+    const auto rebuilt = installHooks(hooks);
+    check(rebuilt.success && rebuilt.warning.has_value(),
+          "corrupt Antigravity hooks.json must be backed up and rebuilt with warning");
+    check(isHooksInstalled().antigravity_hooks_exist,
+          "rebuilt Antigravity hooks.json must report installed");
+}
+
 void installerTests(const std::string& hooks) {
     TestHome home;
     const auto path = home.path / "custom codex" / "hooks.json";
@@ -483,6 +746,7 @@ void installerTests(const std::string& hooks) {
     writeJson(path, {{"description", ".dutyon/hooks/trae-hook-bridge.ps1"}, {"hooks", json::object()}});
     check(!isHooksInstalled().codex_hooks_exist, "text in description is not an installed hook");
     claudeInstallerTests(hooks, home.path);
+    antigravityInstallerTests(hooks, home.path);
     check(scanCliProcesses().scan_succeeded, "real Windows process enumeration must complete");
     const auto trae_path = home.path / ".trae-cn" / "hooks.json";
     const auto seconds = currentMillis() / 1000;
@@ -504,9 +768,11 @@ void installerTests(const std::string& hooks) {
 int main(int argc, char** argv) {
     try {
         stateTests();
+        completionTests();
         traeConfirmationTests();
         actorTests();
         claudeTests();
+        antigravityTests();
         alertRoundCapTests();
 #ifdef _WIN32
         check(argc == 2, "pass hooks source directory");

@@ -168,6 +168,47 @@ int main(int argc, char** argv) {
  require(fs::exists(anim("char_2_alert_300.gif")), "referenced file stays on disk");
 
         client.logout();
+
+        // 网页先建角色、传动画和语音，然后用全新本机配置登录。
+        const std::string webUser = user + "_web";
+        CloudClient webAccount;
+        require(webAccount.registerAccount(origin, webUser, "DutyOn-test-only-2026").empty(), "web register");
+        const httplib::Headers webAuth = {{"Authorization", "Bearer " + loadCfg()["cloudToken"].get<std::string>()}};
+        const json webCharacter = json::parse(R"({"customCharacters":[{"id":"from_web","name":"Web pet","working":"web.gif"}],"stateAudio":{"from_web":{"working":"web.wav"}}})");
+        for (const char* file : {"web.gif", "web.wav"}) {
+            auto upload = web.Put(std::string("/api/sync/file?path=animations/") + file, webAuth, file, "application/octet-stream");
+            require(upload && upload->status == 200, "web seed asset");
+        }
+        auto seed = web.Put("/api/sync/config", webAuth, webCharacter.dump(), "application/json");
+        require(seed && seed->status == 200, "web seed config");
+        const auto expectedRev = json::parse(seed->body)["rev"];
+        for (bool hasLocalPet : {false, true}) {
+            const fs::path profile = root / (hasLocalPet ? "existing" : "fresh");
+            const fs::path data = profile / ".dutyon";
+            _putenv_s("USERPROFILE", profile.string().c_str());
+            if (hasLocalPet) {
+                writeFile(data / "config.json", R"({"customCharacters":[{"id":"mine"}]})");
+                writeFile(data / "animations" / "local.gif", "local");
+            }
+            CloudClient desktop;
+            require(desktop.login(origin, webUser, "DutyOn-test-only-2026").empty(), "desktop login");
+            desktop.startWorker();
+            if (hasLocalPet) {
+                waitFor([&] { return desktop.syncHint().find(u8"都改过") != std::string::npos; }, "first login conflict");
+                require(!fs::exists(data / "animations" / "web.gif"), "conflict left local files unchanged");
+                auto manifest = web.Get("/api/sync/manifest", webAuth);
+                require(manifest && manifest->body.find("local.gif") == std::string::npos, "conflict left cloud files unchanged");
+                desktop.requestRestore();
+            }
+            waitFor([&] { return desktop.restoreDone(); }, "website character restored on first login");
+            require(json::parse(readFile(data / "config.json"))["customCharacters"] == webCharacter["customCharacters"], "character on desktop");
+            for (const char* file : {"web.gif", "web.wav"})
+                require(readFile(data / "animations" / file) == file, "web asset on desktop");
+            require(json::parse(readFile(data / "cloud-cache.json"))["config"][origin + "/" + webUser]["rev"] == expectedRev, "sync baseline saved");
+            auto check = web.Get("/api/sync/config", webAuth);
+            require(check && json::parse(check->body)["rev"] == expectedRev, "cloud config unchanged");
+        }
+        _putenv_s("USERPROFILE", root.string().c_str());
  std::error_code ec;
         fs::remove_all(root, ec);
         std::cout << "Cloud sync E2E passed: upload, apply web edits, trash web-deleted files, push local "

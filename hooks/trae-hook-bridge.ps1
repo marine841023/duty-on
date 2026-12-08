@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Trae IDE Hook Bridge - Forwards hook events to the DutyOn (开工啦) desktop application.
 .DESCRIPTION
@@ -12,7 +12,7 @@
     Diagnostic log is written to ~/.dutyon/hooks/bridge.log so we can confirm
     whether the IDE is actually invoking the hook.
 
-    The -Ide argument ("trae" / "qoder" / "cursor" / "codex" / "claude") is passed by the
+    The -Ide argument ("trae" / "qoder" / "cursor" / "codex" / "claude" / "antigravity") is passed by the
 installed hook command so the pet can badge each session with its source
     IDE. Cursor's stdin payload carries no event name, so its installed
     commands also pass -HookEvent (normalized to the canonical
@@ -27,6 +27,14 @@ param([string]$Ide = '', [string]$HookEvent = '')
 if ($Ide -eq 'cursor') {
   if ($HookEvent -in @('preToolUse', 'subagentStart')) { [Console]::Out.WriteLine('{"permission":"allow"}') }
   elseif ($HookEvent -eq 'beforeSubmitPrompt') { [Console]::Out.WriteLine('{"continue":true}') }
+}
+# Antigravity hooks require a JSON response on stdout even when DutyOn is
+# unavailable. PreToolUse "allow" delegates to the next hook or default policy
+# (does NOT auto-approve); Stop "stop" (any non-"continue" value) allows stop.
+if ($Ide -eq 'antigravity') {
+  if ($HookEvent -eq 'PreToolUse') { [Console]::Out.WriteLine('{"decision":"allow"}') }
+  elseif ($HookEvent -eq 'Stop') { [Console]::Out.WriteLine('{"decision":"stop"}') }
+  else { [Console]::Out.WriteLine('{}') }
 }
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -102,7 +110,43 @@ Write-BridgeLog "event=$($event.hook_event_name) session=$($event.session_id)"
 # (postToolUse, stop, ...), which the state machine does not match. The
 # installed hook command bakes the event in via -HookEvent; always override
 # with the canonical PascalCase name.
-if (-not [string]::IsNullOrWhiteSpace($HookEvent)) {
+if ($Ide -eq 'antigravity') {
+  # Antigravity sends camelCase protojson fields (conversationId, hookEventName,
+  # workspacePaths, toolCall.{id,name}, terminationReason, error).
+  $agyEvent = if (-not [string]::IsNullOrWhiteSpace($HookEvent)) { $HookEvent } else { $event.hookEventName }
+  $normalized = switch ($agyEvent) {
+    'SessionStart'   { 'SessionStart' }
+    'PreInvocation'  { 'PreModelRequest' }
+    'PostInvocation' { 'PostModelRequest' }
+    'PreToolUse'     { 'PreToolUse' }
+    'PostToolUse'    {
+      if (-not [string]::IsNullOrWhiteSpace($event.error)) { 'PostToolUseFailure' } else { 'PostToolUse' }
+    }
+    'Stop' {
+      switch ($event.terminationReason) {
+        'USER_CANCELED' { 'Interrupt' }
+        { $_ -in @('ERROR', 'MAX_INVOCATIONS', 'MAX_FORCED_INVOCATIONS',
+                   'MAX_TOKEN_BUDGET_EXCEEDED', 'TERMINAL_CUSTOM_HOOK') } { 'StopFailure' }
+        default { 'Stop' }
+      }
+    }
+    default { $agyEvent }
+  }
+  if (-not [string]::IsNullOrWhiteSpace($normalized)) {
+    $event | Add-Member -NotePropertyName 'hook_event_name' -NotePropertyValue $normalized -Force
+  }
+  if (-not [string]::IsNullOrWhiteSpace($event.conversationId)) {
+    $event | Add-Member -NotePropertyName 'session_id' -NotePropertyValue $event.conversationId -Force
+  }
+  if ($event.toolCall) {
+    if (-not [string]::IsNullOrWhiteSpace($event.toolCall.name)) {
+      $event | Add-Member -NotePropertyName 'tool_name' -NotePropertyValue $event.toolCall.name -Force
+    }
+    if (-not [string]::IsNullOrWhiteSpace($event.toolCall.id)) {
+      $event | Add-Member -NotePropertyName 'tool_use_id' -NotePropertyValue $event.toolCall.id -Force
+    }
+  }
+} elseif (-not [string]::IsNullOrWhiteSpace($HookEvent)) {
   $normalized = switch ($HookEvent) {
     'sessionStart'       { 'SessionStart' }
     'beforeSubmitPrompt' { 'UserPromptSubmit' }
@@ -146,6 +190,12 @@ if ($Ide -eq 'cursor' -and [string]::IsNullOrWhiteSpace($event.tool_name)) {
 # Payload is authoritative. Other IDEs' inherited environment must not steal
 # a Codex session's project. Only consult this IDE's environment as a fallback.
 $projectDir = $event.project_path
+# Antigravity mounts workspaces in workspacePaths (preferred over cwd so
+# subdirectory commands stay under the owning workspace).
+if ($Ide -eq 'antigravity' -and [string]::IsNullOrWhiteSpace($projectDir)) {
+  $paths = $event.workspacePaths
+  if ($paths -and @($paths).Count -gt 0) { $projectDir = @($paths)[0] }
+}
 # Claude Code's cwd follows the agent (cd, worktrees); CLAUDE_PROJECT_DIR is
 # the project root its own hook runner exports and stays put for the session.
 if ($Ide -eq 'claude' -and [string]::IsNullOrWhiteSpace($projectDir)) { $projectDir = $env:CLAUDE_PROJECT_DIR }
@@ -157,6 +207,7 @@ if ([string]::IsNullOrEmpty($projectDir)) {
 }
 if ([string]::IsNullOrWhiteSpace($projectDir)) {
   $projectDir = switch ($Ide) {
+    'antigravity' { '' }
     'codex' { $env:CODEX_PROJECT_DIR }
     'cursor' { $env:CURSOR_PROJECT_DIR }
     'qoder' { $env:QODER_PROJECT_DIR }
@@ -203,8 +254,8 @@ if (-not [string]::IsNullOrEmpty($projectDir)) {
     }
   } catch {}
 }
-if ($Ide -eq 'cursor') {
-  Write-BridgeLog "cursor normalized event=$($event.hook_event_name) tool=$($event.tool_name) session=$($event.session_id) project=$projectName"
+if ($Ide -eq 'cursor' -or $Ide -eq 'antigravity') {
+  Write-BridgeLog "$Ide normalized event=$($event.hook_event_name) tool=$($event.tool_name) session=$($event.session_id) project=$projectName"
 }
 
 # IDE kind: the explicit -Ide argument wins; fall back to the runner's env

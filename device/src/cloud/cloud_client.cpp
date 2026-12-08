@@ -222,6 +222,17 @@ void collectFiles(const fs::path& root, const std::string& prefix,
     }
 }
 
+json snapshotOf(const json& cfg) {
+    json s = json::object();
+    for (const char* key : cloudSyncFields())
+        if (cfg.contains(key)) s[key] = cfg[key];
+    return s;
+}
+std::string digest(const json& j) {
+    const std::string text = j.dump();
+    return SHA256::toHex(SHA256::hash(text.data(), text.size()));
+}
+
 } // namespace
 
 CloudClient::~CloudClient() {
@@ -315,6 +326,10 @@ void CloudClient::logout() {
         UserConfigStore::saveCloudAccount(server, "", "");
         sync_hint_.clear();
     }
+    config_conflict_ = false;
+    force_push_ = false;
+    restore_requested_ = false;
+    sync_requested_ = false;
     startWorker();  // worker 保持运行（升级检查与登录态解耦）
 }
 
@@ -490,16 +505,6 @@ bool CloudClient::doUploadOnce(std::string& err) {
     const std::string remote_rev = cj.value("rev", std::string());
 
     // ---- 设置：决定方向 ----
-    auto snapshotOf = [](const json& cfg) {
-        json s = json::object();
-        for (const char* key : cloudSyncFields())
-            if (cfg.contains(key)) s[key] = cfg[key];
-        return s;
-    };
-    auto digest = [](const json& j) {
-        const std::string text = j.dump();
-        return SHA256::toHex(SHA256::hash(text.data(), text.size()));
-    };
     json local_cfg = readJsonFile(configPath());
     if (!local_cfg.is_object()) local_cfg = json::object();
     const std::string local_hash = digest(snapshotOf(local_cfg));
@@ -511,21 +516,34 @@ bool CloudClient::doUploadOnce(std::string& err) {
     CfgAction action = CfgAction::None;
     if (remote_rev.empty() || force_push)
         action = CfgAction::Push;
-    else if (remote_changed && local_changed)
+    else if (!have_base) {
+        // 服务端用 rev 0 表示尚未保存过快照。已有快照时先保护本机创作。
+        action = remote_rev == "0" || remote_cfg.empty() ? CfgAction::Push : CfgAction::Pull;
+        if (action == CfgAction::Pull) {
+            for (const char* key : {"customCharacters", "stateAudio", "stateMotions"}) {
+                if (local_cfg.contains(key) && !local_cfg[key].empty() &&
+                    (!remote_cfg.contains(key) || remote_cfg[key] != local_cfg[key])) {
+                    action = CfgAction::Conflict;
+                    break;
+                }
+            }
+        }
+    } else if (remote_changed && local_changed)
         action = CfgAction::Conflict;
     else if (remote_changed)
         action = CfgAction::Pull;
     else if (local_changed)
         action = CfgAction::Push;
 
+    if (action == CfgAction::Conflict) {
+        config_conflict_ = true;
+        err = "设置在云端和本机都改过。选「从云端恢复」用云端的，或再点一次「立即同步」用本机的";
+        return false;
+    }
     bool apply_needed = false;  // 本机设置或文件被云端改动 → 通知主线程重载
     if (action == CfgAction::Pull) {
         for (const char* key : cloudSyncFields())
             if (remote_cfg.contains(key)) local_cfg[key] = remote_cfg[key];
-        if (!writeJsonFile(configPath(), local_cfg)) {
-            err = "配置保存失败";
-            return false;
-        }
         apply_needed = true;
     }
 
@@ -719,16 +737,16 @@ bool CloudClient::doUploadOnce(std::string& err) {
             cfg_base["local"] = digest(snapshot);
         }
     } else if (action == CfgAction::Pull || (action == CfgAction::None && !have_base)) {
+        if (!writeJsonFile(configPath(), local_cfg)) {
+            err = "配置保存失败";
+            return false;
+        }
         cfg_base["rev"] = remote_rev;
         cfg_base["local"] = digest(snapshotOf(local_cfg));
     }
-    config_conflict_ = action == CfgAction::Conflict;
+    config_conflict_ = false;
     writeJsonFile(cache_path, cache);
     if (apply_needed) restore_done_ = true;  // 主线程重载设置、重新载入当前角色
-    if (action == CfgAction::Conflict) {
-        err = "设置在云端和本机都改过。选「从云端恢复」用云端的，或再点一次「立即同步」用本机的";
-        return false;
-    }
     return true;
 }
 
@@ -817,9 +835,24 @@ bool CloudClient::doRestore(std::string& err) {
 
     if (!writeJsonFile(configPath(),pendingConfig)) {err="配置保存失败"; return false;}
 
-    // 3. 失效本地哈希缓存（文件已变，下轮上传重算）
-    std::error_code ec;
-    fs::remove(fs::path(home) / ".dutyon" / "cloud-cache.json", ec);
+    // 恢复也是一次同步：保存本次看到的版本和文件，作为下次双向比较的基线。
+    const auto cache_path = home + "/.dutyon/cloud-cache.json";
+    json cache = readJsonFile(cache_path);
+    std::string accountKey;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        accountKey = account_.server + "/" + account_.username;
+    }
+    cache["files"] = json::object();
+    auto& synced = cache["synced"][accountKey] = json::object();
+    for (const auto& e : remote)
+        if (e.is_object() && e.contains("path") && e.contains("sha256"))
+            synced[e["path"].get<std::string>()] = e["sha256"];
+    cache["config"][accountKey] = {{"rev", cj.value("rev", std::string())},
+                                   {"local", digest(snapshotOf(pendingConfig))}};
+    if (!writeJsonFile(cache_path, cache)) { err = "同步记录保存失败"; return false; }
+    config_conflict_ = false;
+    force_push_ = false;
 
     // 4. 置恢复完成标志：主线程重载配置/切换角色（见 main.cpp）
     setSyncHint(restored_files > 0
