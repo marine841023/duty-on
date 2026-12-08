@@ -149,11 +149,18 @@ try {
     toolCall: {id: 'toolu_02', name: 'run_command'}, error: 'exit status 1'}, 'antigravity', 'PostToolUse');
   assert.equal(payload.hook_event_name, 'PostToolUseFailure');
   payload = run({conversationId: 'agy-1', hookEventName: 'Stop', cwd: 'D:/agy/项目',
+    terminationReason: 'NO_TOOL_CALL', fullyIdle: false}, 'antigravity', 'Stop');
+  assert.equal(payload.hook_event_name, 'PostModelRequest',
+    'Antigravity Stop with fullyIdle=false must keep task active while background work runs');
+  payload = run({conversationId: 'agy-1', hookEventName: 'Stop', cwd: 'D:/agy/项目',
     terminationReason: 'NO_TOOL_CALL', fullyIdle: true}, 'antigravity', 'Stop');
   assert.equal(payload.hook_event_name, 'Stop');
   payload = run({conversationId: 'agy-1', hookEventName: 'Stop', cwd: 'D:/agy/项目',
-    terminationReason: 'USER_CANCELED', fullyIdle: true}, 'antigravity', 'Stop');
-  assert.equal(payload.hook_event_name, 'Interrupt');
+    terminationReason: 'NO_TOOL_CALL'}, 'antigravity', 'Stop');
+  assert.equal(payload.hook_event_name, 'Stop', 'omitted fullyIdle must still stop normally');
+  payload = run({conversationId: 'agy-1', hookEventName: 'Stop', cwd: 'D:/agy/项目',
+    terminationReason: 'USER_CANCELED', fullyIdle: false}, 'antigravity', 'Stop');
+  assert.equal(payload.hook_event_name, 'Interrupt', 'user cancel must stop even when fullyIdle=false');
   payload = run({conversationId: 'agy-1', hookEventName: 'Stop', cwd: 'D:/agy/项目',
     terminationReason: 'ERROR', error: 'boom'}, 'antigravity', 'Stop');
   assert.equal(payload.hook_event_name, 'StopFailure');

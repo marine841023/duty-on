@@ -13,7 +13,7 @@
 
 [English](README.md) · **简体中文**
 
-[官网下载与云空间](https://dutyon.megrezsoft.com/#download) · [GitHub Releases](https://github.com/marine841023/duty-on/releases/latest) · [Gitee Releases](https://gitee.com/megrezsoft/duty-on/releases) · [v2.0.25 更新说明](docs/release-notes/v2.0.25.md)
+[官网下载与云空间](https://dutyon.megrezsoft.com/#download) · [GitHub Releases](https://github.com/marine841023/duty-on/releases/latest) · [Gitee Releases](https://gitee.com/megrezsoft/duty-on/releases) · [v2.0.26 更新说明](docs/release-notes/v2.0.26.md)
 
 </div>
 
@@ -44,11 +44,11 @@
 
 ## 下载与快速开始
 
-### 当前版本：**v2.0.25**（[查看更新说明](docs/release-notes/v2.0.25.md)）
+### 当前版本：**v2.0.26**（[查看更新说明](docs/release-notes/v2.0.26.md)）
 
 | 平台 | 获取方式 |
 |---|---|
-| 🖥 Windows 10/11 x64 安装器 | [官方直链](https://dutyon.megrezsoft.com/api/app/artifact?kind=installer&sha256=e8da22e99df3069ceb23ecf36753becec5deda829b3cd01510d24cc688e778fa) · [分发 ZIP（推荐）](https://dutyon.megrezsoft.com/api/app/artifact?kind=bundle&sha256=27b1180afa8a92a62512f56a790359cb5f3839ed782f9f7c1ff8b14e5bd501e6) |
+| 🖥 Windows 10/11 x64 安装器 | [官方直链](https://dutyon.megrezsoft.com/api/app/artifact?kind=installer&sha256=8ce1e84bfd9592154a7da2d352509f7ab4a8454701dfc151cdd74e01b07dde0c) · [分发 ZIP（推荐）](https://dutyon.megrezsoft.com/api/app/artifact?kind=bundle&sha256=883b0600e71aa803b8bbaab6ede58291a4ad47b461a1b441df3cd8946a9b63aa) |
 | 🔄 已安装用户 | 右键角色 → **云端账户 → 检查更新**，一键 OTA 升级 |
 | 📟 硬件设备端源码 | [`device/` 目录](device/)（Windows 宿主交叉编译，见下文） |
 

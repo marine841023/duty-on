@@ -117,18 +117,19 @@ elif [ "$ide" = "antigravity" ]; then
   patched=""
   if command -v jq >/dev/null 2>&1; then
     patched=$(printf '%s' "$stdin_text" | jq -c --arg ev "$hook_event" '
-      def map_ev($raw; $err; $reason):
+      def map_ev($raw; $err; $reason; $idle):
         if $raw == "PreInvocation" then "PreModelRequest"
         elif $raw == "PostInvocation" then "PostModelRequest"
         elif $raw == "PostToolUse" then (if ($err | type == "string" and length > 0) then "PostToolUseFailure" else "PostToolUse" end)
         elif $raw == "Stop" then (
           if $reason == "USER_CANCELED" then "Interrupt"
           elif ($reason == "ERROR" or $reason == "MAX_INVOCATIONS" or $reason == "MAX_FORCED_INVOCATIONS" or $reason == "MAX_TOKEN_BUDGET_EXCEEDED" or $reason == "TERMINAL_CUSTOM_HOOK") then "StopFailure"
+          elif $idle == false then "PostModelRequest"
           else "Stop" end
         )
         else $raw end;
       (if ($ev | length > 0) then $ev else (.hookEventName // .hook_event_name // "") end) as $raw
-      | .hook_event_name = map_ev($raw; .error; .terminationReason)
+      | .hook_event_name = map_ev($raw; .error; .terminationReason; .fullyIdle)
       | .session_id = (.conversationId // .session_id // "")
       | (if (.workspacePaths | type == "array" and length > 0) then .project_path = (.project_path // .workspacePaths[0]) else . end)
       | (if (.toolCall.name | type == "string" and length > 0) then .tool_name = .toolCall.name else . end)
@@ -151,6 +152,8 @@ elif raw == "Stop":
         ev = "Interrupt"
     elif reason in ("ERROR", "MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED", "TERMINAL_CUSTOM_HOOK"):
         ev = "StopFailure"
+    elif e.get("fullyIdle") is False:
+        ev = "PostModelRequest"
     else:
         ev = "Stop"
 else:

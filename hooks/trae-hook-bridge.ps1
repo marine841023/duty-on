@@ -127,7 +127,13 @@ if ($Ide -eq 'antigravity') {
         'USER_CANCELED' { 'Interrupt' }
         { $_ -in @('ERROR', 'MAX_INVOCATIONS', 'MAX_FORCED_INVOCATIONS',
                    'MAX_TOKEN_BUDGET_EXCEEDED', 'TERMINAL_CUSTOM_HOOK') } { 'StopFailure' }
-        default { 'Stop' }
+        default {
+          # Antigravity emits Stop with fullyIdle=false whenever the agent yields
+          # a turn to wait for background commands or subagents. Keep the session
+          # active instead of triggering a false completion + restart cycle.
+          if ($event.fullyIdle -is [bool] -and -not $event.fullyIdle) { 'PostModelRequest' }
+          else { 'Stop' }
+        }
       }
     }
     default { $agyEvent }
@@ -255,7 +261,8 @@ if (-not [string]::IsNullOrEmpty($projectDir)) {
   } catch {}
 }
 if ($Ide -eq 'cursor' -or $Ide -eq 'antigravity') {
-  Write-BridgeLog "$Ide normalized event=$($event.hook_event_name) tool=$($event.tool_name) session=$($event.session_id) project=$projectName"
+  $extra = if ($Ide -eq 'antigravity' -and $HookEvent -eq 'Stop') { " reason=$($event.terminationReason) idle=$($event.fullyIdle)" } else { '' }
+  Write-BridgeLog "$Ide normalized event=$($event.hook_event_name) tool=$($event.tool_name) session=$($event.session_id) project=$projectName$extra"
 }
 
 # IDE kind: the explicit -Ide argument wins; fall back to the runner's env
