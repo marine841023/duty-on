@@ -212,6 +212,14 @@ private:
     uint64_t version_ = 0;
     std::unordered_map<std::string, uint32_t> window_miss_counts_;
     std::unordered_map<std::string, uint32_t> cli_miss_counts_;
+    // Small ledger for a late terminal hook after inactivity eviction. Do not
+    // retain tool history or keep abandoned sessions in the visible snapshot.
+    struct ExpiredTurn {
+        uint64_t evicted_at;
+        std::optional<std::string> turn_id, root_agent_id;
+        std::optional<IdeKind> ide;
+    };
+    std::map<std::string, ExpiredTurn> expired_turns_;
     std::map<std::string, uint64_t> ended_sessions_;
     std::function<uint64_t()> clock_;
 };

@@ -101,6 +101,34 @@ void traeConfirmationTests() {
     check(status(sm) == "confirmation-needed", "an unanswered TRAE question must show after the child stops");
 }
 
+void lateCompletionTests() {
+    for (auto ide : {IdeKind::Trae, IdeKind::Qoder, IdeKind::Cursor, IdeKind::Codex,
+                     IdeKind::Claude, IdeKind::OpenCode, IdeKind::Antigravity}) {
+        for (bool pending : {false, true}) {
+            for (std::string terminal : {"Stop", "Interrupt", "StopFailure", "SessionEnd"}) {
+                uint64_t now = 0;
+                StateManager sm([&] { return now; });
+                auto send = [&](const char* name) {
+                    auto e = event(name);
+                    e.ide = ide;
+                    e.turn_id = "turn";
+                    sm.handleHookEvent(e);
+                };
+                send(ide == IdeKind::Antigravity ? "PreModelRequest" : "UserPromptSubmit");
+                send("PreToolUse");
+                if (!pending) send("PostToolUse");
+                now += (pending ? bc::kToolRunningTimeout : bc::kSessionTimeout) + 1;
+                sm.cleanupStaleSessions();
+                check(sm.sessionCount() == 0, "inactive task should disappear from UI");
+                send(terminal.c_str());
+                send("Stop");
+                check(sm.petStatus().completion_seq.value() == (terminal == "Stop" ? 1u : 0u),
+                      "late success must count once; cancellation/failure/closure must stay silent");
+            }
+        }
+    }
+}
+
 void completionTests() {
     uint64_t now = 100000;
     StateManager sm([&] { return now; });
@@ -769,6 +797,7 @@ int main(int argc, char** argv) {
     try {
         stateTests();
         completionTests();
+        lateCompletionTests();
         traeConfirmationTests();
         actorTests();
         claudeTests();

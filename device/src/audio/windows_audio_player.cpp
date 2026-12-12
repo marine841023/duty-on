@@ -185,13 +185,13 @@ std::vector<WindowsAudioPlayer::Output> WindowsAudioPlayer::outputs() const {
 void WindowsAudioPlayer::play(const std::string& path, const std::string& endpoint_id) {
     impl_->stop();
     if (!impl_->mf_started || path.empty()) return;
-    const auto endpoint = std::filesystem::u8path(endpoint_id).wstring();
+    auto endpoint = std::filesystem::u8path(endpoint_id).wstring();
     if (!endpoint.empty()) {
-        // Leave the app silent when the saved output is unavailable.
+        // Use the default endpoint for this clip only; keep the saved preference.
         ComPtr<IMMDevice> device;
         DWORD state = 0;
         if (!impl_->devices || FAILED(impl_->devices->GetDevice(endpoint.c_str(), &device)) ||
-            FAILED(device->GetState(&state)) || state != DEVICE_STATE_ACTIVE) return;
+            FAILED(device->GetState(&state)) || state != DEVICE_STATE_ACTIVE) endpoint.clear();
     }
     ComPtr<IMFSourceResolver> resolver;
     ComPtr<IUnknown> object;

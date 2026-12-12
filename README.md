@@ -13,7 +13,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[Official Downloads & Cloud](https://dutyon.megrezsoft.com/#download) · [GitHub Releases](https://github.com/marine841023/duty-on/releases/latest) · [Gitee Releases](https://gitee.com/megrezsoft/duty-on/releases) · [v2.0.26 Notes](docs/release-notes/v2.0.26.md)
+[Official Downloads & Cloud](https://dutyon.megrezsoft.com/#download) · [GitHub Releases](https://github.com/marine841023/duty-on/releases/latest) · [Gitee Releases](https://gitee.com/megrezsoft/duty-on/releases) · [v2.0.27 Notes](docs/release-notes/v2.0.27.md)
 
 </div>
 
@@ -44,11 +44,11 @@ Running AI coding agents across several IDEs and CLIs at once? Stop Alt-Tabbing 
 
 ## Download & Quick Start
 
-### Current Release: **v2.0.26** ([Release Notes](docs/release-notes/v2.0.26.md))
+### Current Release: **v2.0.27** ([Release Notes](docs/release-notes/v2.0.27.md))
 
 | Platform | Download |
 |---|---|
-| 🖥 Windows 10/11 x64 | [Installer](https://dutyon.megrezsoft.com/api/app/artifact?kind=installer&sha256=8ce1e84bfd9592154a7da2d352509f7ab4a8454701dfc151cdd74e01b07dde0c) · [Installer ZIP (recommended)](https://dutyon.megrezsoft.com/api/app/artifact?kind=bundle&sha256=883b0600e71aa803b8bbaab6ede58291a4ad47b461a1b441df3cd8946a9b63aa) |
+| 🖥 Windows 10/11 x64 | [Installer](https://dutyon.megrezsoft.com/api/app/artifact?kind=installer&sha256=88ebf5529d9262e2ccceb9df9446e16b08b3f838d4db9e362e1ca75f7b7cfcb9) · [Installer ZIP (recommended)](https://dutyon.megrezsoft.com/api/app/artifact?kind=bundle&sha256=152d1feeb1e8ac13973ccbf144f42cf4cca03fc86906ccfc5379ed42d360404b) |
 | 🔄 Existing Users | Right-click the pet → **Cloud Account → Check for Updates** for one-click OTA |
 | 📟 Hardware Device | Build from [`device/`](device/) via Windows cross-compilation (see below) |
 

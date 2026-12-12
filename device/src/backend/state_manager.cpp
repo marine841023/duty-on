@@ -162,6 +162,7 @@ void StateManager::handleHookEventLocked(const HookEvent& ev) {
     // these as conversation activity instead of creating an unfinishable actor.
     if (child_lifecycle && ev.ide == IdeKind::Cursor) actor_id.clear();
     if (name == "SessionEnd" && !child_session && !ev.agent_id) {
+        expired_turns_.erase(sid);
         sessions_.erase(sid);
         window_miss_counts_.erase(sid);
         cli_miss_counts_.erase(sid);
@@ -180,11 +181,22 @@ void StateManager::handleHookEventLocked(const HookEvent& ev) {
     if (inserted) {
         session.session_id = sid;
         session.project_name = "Unknown";
+        if (auto old = expired_turns_.find(sid); old != expired_turns_.end()) {
+            if (!restart) {
+                session.root_agent_id = old->second.root_agent_id;
+                session.ide = old->second.ide;
+                auto& root = session.actors[""];
+                root.turn_id = old->second.turn_id;
+                root.status = SessionStatus::Thinking;
+            }
+            expired_turns_.erase(old);
+        }
     }
     if (!child_session && !child_lifecycle && restart && ev.agent_id &&
         !session.root_agent_id) session.root_agent_id = ev.agent_id;
     if (!child_session && ev.agent_id == session.root_agent_id) actor_id.clear();
     if (name == "SessionEnd" && actor_id.empty()) {
+        expired_turns_.erase(sid);
         sessions_.erase(sid);
         window_miss_counts_.erase(sid);
         cli_miss_counts_.erase(sid);
@@ -475,6 +487,7 @@ void StateManager::handleHookEventLocked(const HookEvent& ev) {
 void StateManager::resetAllToIdle() {
     std::lock_guard<std::mutex> lk(mtx_);
     const uint64_t now = nowMs();
+    expired_turns_.clear();
     for (auto& [id, s] : sessions_) {
         s.status = SessionStatus::Idle;
         s.alert_message.reset();
@@ -488,6 +501,7 @@ void StateManager::resetAllToIdle() {
 
 void StateManager::removeSession(const std::string& session_id) {
     std::lock_guard<std::mutex> lk(mtx_);
+    expired_turns_.erase(session_id);
     window_miss_counts_.erase(session_id);
     cli_miss_counts_.erase(session_id);
     if (sessions_.erase(session_id) > 0) {
@@ -707,6 +721,16 @@ void StateManager::cleanupStaleSessions() {
                                    ? bc::kToolRunningTimeout
                                    : bc::kSessionTimeout;
         if (elapsed > limit) {
+            const auto& s = it->second;
+            const auto root = s.actors.find("");
+            if (!s.interrupted && root != s.actors.end() && !root->second.finished &&
+                root->second.status != SessionStatus::Idle && root->second.confirmations.empty()) {
+                if (expired_turns_.size() >= 4096) {
+                    expired_turns_.erase(std::min_element(expired_turns_.begin(), expired_turns_.end(),
+                        [](const auto& a, const auto& b) { return a.second.evicted_at < b.second.evicted_at; }));
+                }
+                expired_turns_[id] = {now, root->second.turn_id, s.root_agent_id, s.ide};
+            }
             window_miss_counts_.erase(id);
             cli_miss_counts_.erase(id);
             sessions_.erase(it);
@@ -731,6 +755,11 @@ void StateManager::cleanupStaleSessions() {
             it->second.status = SessionStatus::Idle;
             changed = true;
         }
+    }
+    for (auto it = expired_turns_.begin(); it != expired_turns_.end();) {
+        if (now >= it->second.evicted_at && now - it->second.evicted_at > 24ULL * 3600 * 1000)
+            it = expired_turns_.erase(it);
+        else ++it;
     }
     for (auto it = ended_sessions_.begin(); it != ended_sessions_.end();) {
         if (now >= it->second && now - it->second > bc::kSessionTimeout)
