@@ -576,12 +576,6 @@ input:focus-visible { outline-offset: 0; border-color: var(--ink); }
 .gen-operation { margin-top: 12px; padding: 12px 16px; border-radius: 10px; background: rgba(var(--ink-rgb), .08); color: var(--ink); font-size: 14px; }
 .gen-options { padding: 12px 18px; border: 1px solid var(--hair); border-radius: 12px; margin-bottom: 16px; }
 .gen-options summary { color: var(--dim); cursor: pointer; font-size: 13px; }
-.gen-action-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 20px 0; }
-.gen-action-tab { min-width: 0; padding: 12px 10px; border: 1px solid var(--hair); border-radius: 11px; background: transparent; color: var(--dim); font: inherit; text-align: left; cursor: pointer; }
-.gen-action-tab b, .gen-action-tab span { display: block; }
-.gen-action-tab b { font-size: 14px; }
-.gen-action-tab span { margin-top: 6px; font-size: 11px; color: var(--faint); }
-.gen-action-tab[aria-pressed=true] { color: var(--ink); border-color: var(--ink); background: rgba(var(--ink-rgb), .06); }
 .gen-action-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .9fr); align-items: start; gap: 24px; }
 .gen-action-layout > div { min-width: 0; }
 .gen-action { margin-top: 0; padding-top: 8px; border-top: 0; }
@@ -644,7 +638,6 @@ input:focus-visible { outline-offset: 0; border-color: var(--ink); }
 #gen-options:not([hidden]), #gen-history-panel { margin-top: 14px; }
 #gen-toolbar .fine { flex: 1 1 220px; }
 @media (max-width: 600px) {
-  #gen-workspace .gen-action-tab span { display: none; }
   #gen-toolbar .fine { flex-basis: 100%; }
 }
 
@@ -670,7 +663,6 @@ input:focus-visible { outline-offset: 0; border-color: var(--ink); }
 .gen-voice-previews { display: grid; gap: 12px; }
 .gen-voice-previews > div { border-top: 1px solid var(--hair); padding-top: 10px; }
 .gen-voice-previews button { justify-self: start; }
-[data-gen-step="voice"] .gen-action-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 /* ---- 云空间三段流程 ---- */
 .flow { display: flex; margin: 0 0 26px; counter-reset: flow; }
@@ -707,7 +699,6 @@ input:focus-visible { outline-offset: 0; border-color: var(--ink); }
 #view-gen .gen-head #gen-toolbar .fine { flex: 1 1 auto; min-width: 0; }
 #view-gen .gen-head #gen-toolbar .btn { flex: 0 0 auto; min-height: 34px; padding: 6px 14px; font-size: 13px; }
 #space-panel:has(#view-gen:not([hidden])) > .space-bar { display: none; }
-#gen-workspace .gen-action-tabs { position: sticky; top: 8px; z-index: 4; background: #17171c; padding: 8px; border: 1px solid var(--hair); border-radius: 12px; margin: 14px 0; }
 .gen-scene-title { margin: 0 0 12px; font-size: 17px; padding-bottom: 8px; border-bottom: 1px solid var(--hair); }
 details.gen-line > summary.gen-scene-title, details.gen-animation-editor > summary.gen-scene-title { display: flex; align-items: center; gap: 10px; margin: 0; cursor: pointer; list-style: none; font-weight: 700; }
 details.gen-line > summary.gen-scene-title::-webkit-details-marker, details.gen-animation-editor > summary.gen-scene-title::-webkit-details-marker { display: none; }
@@ -726,7 +717,6 @@ details.gen-line:not([open]) > summary.gen-scene-title, details.gen-animation-ed
   .wiz-mid { order: -1; flex-basis: 100%; }
   .wiz-bar .btn { flex: 1; }
 }
-@media(max-width: 600px) { [data-gen-step="voice"] .gen-action-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* ---- 主页改版：首屏标签、slogan 强调、功能总览 ---- */
 .eyebrow { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 22px; padding: 5px 16px 5px 8px; border: 1px solid var(--hair); border-radius: 999px; background: rgba(var(--ink-rgb), .06); color: var(--dim); font-size: 13.5px; line-height: 1.4; }

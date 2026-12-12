@@ -18,15 +18,8 @@ $Version = $Version.TrimStart('v')
 $tag = "v$Version"
 
 # -- token from git credential store (never hardcode) --
-$credQuery = Join-Path $env:TEMP 'dutyon-cred-github.txt'
-$credOut = Join-Path $env:TEMP 'dutyon-cred-github-out.txt'
-[System.IO.File]::WriteAllText($credQuery, "protocol=https`nhost=github.com`n")
-Start-Process git -ArgumentList 'credential','fill' -RedirectStandardInput $credQuery `
-  -RedirectStandardOutput $credOut -NoNewWindow -Wait | Out-Null
-$fill = Get-Content $credOut
-Remove-Item $credQuery, $credOut -ErrorAction SilentlyContinue
-$token = ($fill | Where-Object { $_ -match '^password=' }) -replace '^password=', ''
-if (-not $token) { throw 'no credential token for github.com' }
+. (Join-Path $PSScriptRoot 'release-credential.ps1')
+$token = Get-ReleaseToken 'github.com'
 
 $headers = @{
   'Authorization'       = "Bearer $token"

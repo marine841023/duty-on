@@ -13,7 +13,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[Official Downloads & Cloud](https://dutyon.megrezsoft.com/#download) · [GitHub Releases](https://github.com/marine841023/duty-on/releases/latest) · [Gitee Releases](https://gitee.com/megrezsoft/duty-on/releases) · [v2.0.27 Notes](docs/release-notes/v2.0.27.md)
+[Official Downloads & Cloud](https://dutyon.megrezsoft.com/#download) · [GitHub Releases](https://github.com/marine841023/duty-on/releases/latest) · [Gitee Releases](https://gitee.com/megrezsoft/duty-on/releases) · [v2.0.28 Notes](docs/release-notes/v2.0.28.md)
 
 </div>
 
@@ -44,7 +44,7 @@ Running AI coding agents across several IDEs and CLIs at once? Stop Alt-Tabbing 
 
 ## Download & Quick Start
 
-### Current Release: **v2.0.27** ([Release Notes](docs/release-notes/v2.0.27.md))
+### Current Release: **v2.0.28** ([Release Notes](docs/release-notes/v2.0.28.md))
 
 | Platform | Download |
 |---|---|
@@ -144,16 +144,15 @@ Aggregate priority: `alert` > `working` > `sleeping`.
 
 ### Desktop (Windows)
 
-Place the [Live2D Cubism Native SDK](https://www.live2d.com/sdk/download/native/) at `device/third_party/CubismNativeSdk/` (not redistributed due to license terms) and see [device/README.md](device/README.md) for full prerequisites.
+Use Visual Studio 2022 with x64 C++ tools, Windows SDK, CMake (3.21+ for this generator), and Git. After cloning and before configuring, install Cubism Native SDK 5-r.5, GLEW 2.2.0 (Windows binaries), and the cpp-httplib v0.18.7 header as shown in [device/README.md](device/README.md). CMake fetches the other desktop dependencies at pinned commits unless you provide local sources.
 
 ```powershell
 git clone -b v2.0-dev https://github.com/marine841023/duty-on.git
-cd duty-on/device
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release --target dutyon-pet --parallel 4
+cd duty-on
+cmake -S device -B device/build -G "Visual Studio 17 2022" -A x64
+cmake --build device/build --config Release --parallel 4
 
 # Build NSIS installer, distribution ZIP, and OTA update ZIP into tools/dist/
-cd ..
 powershell -File tools/build-package.ps1
 ```
 
@@ -162,7 +161,7 @@ powershell -File tools/build-package.ps1
 ```bash
 # Requires tools/cross/ (Arm GNU 13.2) and device/sysroot/
 cmake -G Ninja -S device -B device/build-cross \
-  -DCMAKE_TOOLCHAIN_FILE=device/cmake/aarch64-toolchain.cmake \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-toolchain.cmake \
   -DCMAKE_BUILD_TYPE=Release -DCPR_ENABLE_SSL=OFF
 cmake --build device/build-cross -j
 powershell .userdata/deploy-cross.ps1
@@ -171,6 +170,7 @@ powershell .userdata/deploy-cross.ps1
 ### Tests
 
 ```powershell
+# From the repository root; no Cubism SDK or GLEW needed.
 # C++ backend & hooks installer tests
 cmake -S device/tests -B device/build/backend-tests -G "Visual Studio 17 2022" -A x64
 cmake --build device/build/backend-tests --config Release --parallel 4
@@ -183,6 +183,8 @@ node hooks/tests/opencode.test.cjs
 # Cloud server Go tests
 cd server; go test ./...
 ```
+
+[Extended regression coverage](docs/refactor-validation.md)
 
 ---
 

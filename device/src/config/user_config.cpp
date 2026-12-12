@@ -12,9 +12,8 @@
 #include <fstream>
 #include <sstream>
 #include <limits>
-#ifndef _WIN32
+#include <mutex>
 #include "platform/atomic_file.h"
-#endif
 
 #include <nlohmann/json.hpp>
 
@@ -45,32 +44,33 @@ std::string configPath() {
     return home + "/.dutyon/config.json";
 }
 
+std::mutex config_write_mutex;
+
 // 读-改-写：只改一个字段，保留文件其余内容（含 1.x 独有字段）
 template <typename Fn>
 void updateConfig(Fn&& fn) {
+    std::lock_guard<std::mutex> lock(config_write_mutex);
     const std::string path = configPath();
     json j = json::object();
     {
         std::ifstream in(path);
         if (in) {
-            try {
-                in >> j;
-            } catch (...) {
-                j = json::object();
+            j = json::parse(in, nullptr, false);
+            if (!j.is_object() || in.bad()) {
+                fprintf(stderr, "[Config] invalid configuration; original left untouched\n");
+                return;
             }
-            if (!j.is_object()) j = json::object();
+        } else {
+            std::error_code ec;
+            if (fs::exists(path, ec) || ec) {
+                fprintf(stderr, "[Config] cannot read existing configuration\n");
+                return;
+            }
         }
     }
     fn(j);
-    std::error_code ec;
-    fs::create_directories(fs::path(path).parent_path(), ec);
-#ifdef _WIN32
-    std::ofstream out(path);
-    if (out) out << j.dump(2) << std::endl;
-#else
     if (!atomicWritePrivate(path, j.dump(2) + "\n"))
         fprintf(stderr, "[Config] failed to save configuration\n");
-#endif
 }
 
 // stateMotions JSON -> map（条目格式 {"sleeping": ["Flick3", 1], ...}）

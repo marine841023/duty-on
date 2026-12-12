@@ -277,6 +277,7 @@ HttpServer::~HttpServer() { stop(); }
 
 bool HttpServer::start() {
     if (running_) return true;
+    if (svr_) stop();  // Reap a listener that ended on its own.
     svr_ = new httplib::Server();
 
     // SSE 长连接占线程：限制池大小防无限膨胀；keep-alive 短超时防半关闭
@@ -303,12 +304,15 @@ bool HttpServer::start() {
     }
 
     running_ = true;
-    std::thread([this] {
+    listen_thread_ = std::thread([this] {
         if (!svr_->listen_after_bind()) {
             fprintf(stderr, "[HttpServer] serve error\n");
         }
         running_ = false;
-    }).detach();
+        svr_->decommission();  // Also releases wait_until_ready on early failure.
+    });
+    svr_->wait_until_ready();
+    if (!running_) { stop(); return false; }
     printf("[HttpServer] Listening on http://%s:%u (token-gated)\n", bind_host,
            (unsigned)bc::kPort);
 
@@ -321,10 +325,12 @@ bool HttpServer::start() {
 }
 
 void HttpServer::stop() {
+    running_ = false;  // Ask active SSE writers to finish.
     discovery_run_ = false;  // 发现线程收包超时 500ms 内醒来并退出
     if (discovery_thread_.joinable()) discovery_thread_.join();
     if (svr_) {
         svr_->stop();
+        if (listen_thread_.joinable()) listen_thread_.join();
         delete svr_;
         svr_ = nullptr;
     }
@@ -864,19 +870,21 @@ void HttpServer::registerRoutes() {
             "text/event-stream",
             [this](size_t /*offset*/, httplib::DataSink& sink) -> bool {
                 uint64_t last = sm_.version();
-                while (sink.is_writable()) {
-                    if (sm_.waitVersion(last, 15000)) {
+                auto heartbeat = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+                while (running_ && sink.is_writable()) {
+                    if (sm_.waitVersion(last, 500)) {
                         last = sm_.version();
                         const std::string data = sm_.snapshotJson().dump();
                         const std::string msg = "data: " + data + "\n\n";
                         if (!sink.write(msg.data(), msg.size())) return false;
-                    } else {
+                    } else if (std::chrono::steady_clock::now() >= heartbeat) {
                         // keep-alive 注释行（对齐 Rust 版 KeepAlive text）
                         static const char kKeepAlive[] = ": keep-alive\n\n";
                         if (!sink.write(kKeepAlive, sizeof(kKeepAlive) - 1)) return false;
-                    }
+                    } else { continue; }
+                    heartbeat = std::chrono::steady_clock::now() + std::chrono::seconds(15);
                 }
-                return true;
+                return false;
             });
     });
 

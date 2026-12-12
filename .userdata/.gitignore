@@ -1,0 +1,6 @@
+!.gitignore
+!deploy_runtime.py
+!device-ssh.ps1
+!test_deploy.py
+!test_transport.ps1
+!DEPLOY.md

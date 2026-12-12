@@ -92,7 +92,8 @@ private:
     PairingManager& pairing_;
     std::function<void()> quit_handler_;
     httplib::Server* svr_ = nullptr;
-    bool running_ = false;
+    std::atomic<bool> running_{false};
+    std::thread listen_thread_;
     std::atomic<bool> discovery_run_{false};     // 发现线程运行标志（stop 置否）
     std::thread discovery_thread_;                // UDP 发现应答线程（stop 内 join）
     std::atomic<long long> device_last_seen_{0};  // 秒（steady_clock）

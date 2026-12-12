@@ -45,7 +45,6 @@ func sha256File(path string) (string, error) {
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
-func (a *App) releaseMetaPath() string { return a.releaseMetaKind("update") }
 func (a *App) releaseMetaKind(kind string) string {
 	name := kind + ".json"
 	if kind == "update" {

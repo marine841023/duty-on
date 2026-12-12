@@ -60,6 +60,33 @@ class MemoryTask(worker.Task):
         return "uploaded-" + path.name
 
 
+class MediaDiagnosticTests(unittest.TestCase):
+    def test_failure_logs_job_and_safe_category_not_input(self):
+        import subprocess
+        secret = "https://secret.example/private?token=abcdef"
+        for category, failure in [
+            ("tool_unavailable", FileNotFoundError(secret)),
+            ("timeout", subprocess.TimeoutExpired([secret], 2)),
+            ("missing_encoder", b"Unknown encoder"),
+            ("missing_filter", b"No such filter"),
+            ("invalid_input", b"Invalid data found"),
+            ("process_failure", b"other failure"),
+        ]:
+            with self.subTest(category=category):
+                task = MemoryTask("image")
+                result = ({"return_value": subprocess.CompletedProcess([], 1, b"", secret.encode() * 1000 + failure)}
+                          if isinstance(failure, bytes) else {"side_effect": failure})
+                with patch.object(worker.subprocess, "run", **result), patch.object(
+                        task, "image", side_effect=lambda _: worker.run_media([secret])), self.assertLogs(worker.LOG) as log:
+                    task.run()
+                output = " ".join(log.output)
+                self.assertIn("job FFmpeg category=" + category, output)
+                self.assertLess(len(output), 200)
+                self.assertEqual(task.updates[-1]["status"], "failed")
+                self.assertNotIn("secret", output + task.updates[-1]["error"])
+                self.assertNotIn(category, task.updates[-1]["error"])
+
+
 class RegionEditTests(unittest.TestCase):
     def test_only_selected_pixels_are_replaced(self):
         with tempfile.TemporaryDirectory() as temporary:

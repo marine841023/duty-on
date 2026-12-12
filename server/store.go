@@ -6,7 +6,8 @@ package main
 //	  users.json          用户表（随机盐 + PBKDF2-HMAC-SHA256 哈希）
 //	  tokens.json         token → {uid, expires}（90 天滑动有效期）
 //	  files/<uid>/
-//	    config.json       该用户配置快照（白名单字段）
+//	    config.json       旧格式或未受保护的配置快照
+//	    config.protected.json  受保护的配置快照；存在时为唯一有效版本
 //	    animations/...    自定义角色 GIF / 音频（保留相对路径）
 //	    live2d/...        用户 Live2D 模型（整目录树）
 //	  releases/
@@ -58,7 +59,8 @@ type manifestEntry struct {
 }
 
 type Store struct {
-	mu         sync.Mutex
+	mu         sync.Mutex // users and tokens only
+	userLocks  sync.Map   // authenticated uid -> *userSyncLocks
 	settingsMu sync.Mutex
 	creditsMu  sync.Mutex
 	dir        string
@@ -286,10 +288,24 @@ func validSyncPath(rel string) (string, bool) {
 	return rel, true
 }
 
+type userSyncLocks struct {
+	assets sync.RWMutex
+	config sync.Mutex
+}
+
+func (s *Store) locksFor(uid string) *userSyncLocks {
+	if v, ok := s.userLocks.Load(uid); ok {
+		return v.(*userSyncLocks)
+	}
+	v, _ := s.userLocks.LoadOrStore(uid, &userSyncLocks{})
+	return v.(*userSyncLocks)
+}
+
 // userUsage 遍历该用户 animations/ + live2d/ 统计已用字节数（配额依据）。
 func (s *Store) Usage(uid string) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	mu := &s.locksFor(uid).assets
+	mu.RLock()
+	defer mu.RUnlock()
 	return s.userUsage(uid)
 }
 
@@ -320,8 +336,13 @@ func (s *Store) userUsage(uid string) (int64, error) {
 
 // Manifest 实时计算清单：[{path, size, sha256}]，按 path 排序。
 func (s *Store) Manifest(uid string) ([]manifestEntry, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return s.manifest(uid, sha256File)
+}
+
+func (s *Store) manifest(uid string, hashFile func(string) (string, error)) ([]manifestEntry, error) {
+	mu := &s.locksFor(uid).assets
+	mu.RLock()
+	defer mu.RUnlock()
 	var out []manifestEntry
 	for _, top := range []string{"animations", "live2d"} {
 		root := filepath.Join(s.userDir(uid), top)
@@ -343,7 +364,7 @@ func (s *Store) Manifest(uid string) ([]manifestEntry, error) {
 			if err != nil {
 				return err
 			}
-			sum, err := sha256File(p)
+			sum, err := hashFile(p)
 			if err != nil {
 				return err
 			}
@@ -374,8 +395,9 @@ func (s *Store) WriteFileConditional(uid, rel string, data []byte, match string,
 	if int64(len(data)) > maxFileSize {
 		return errTooLarge
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	mu := &s.locksFor(uid).assets
+	mu.Lock()
+	defer mu.Unlock()
 	target := filepath.Join(s.userDir(uid), filepath.FromSlash(rel))
 	if absent {
 		if _, err := os.Stat(target); err == nil {
@@ -418,8 +440,9 @@ func (s *Store) DeleteFile(uid, rel string) error {
 	if _, ok := validSyncPath(rel); !ok {
 		return errors.New("invalid path")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	mu := &s.locksFor(uid).assets
+	mu.Lock()
+	defer mu.Unlock()
 	err := os.Remove(filepath.Join(s.userDir(uid), filepath.FromSlash(rel)))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil // 幂等：云端已无此文件也算删除成功
@@ -454,6 +477,10 @@ var errConfigConflict = errors.New("config changed elsewhere")
 // 不同，同样拒绝。否则旧版桌宠会在一分钟内把网页上的修改悄悄盖掉。旧版桌宠
 // 此时提示同步失败，用户"从云端恢复"后内容一致，上传即恢复正常。
 func (s *Store) SaveConfig(uid string, cfg map[string]any, ifMatch string) (string, error) {
+	return s.saveConfig(uid, cfg, ifMatch, atomicWrite)
+}
+
+func (s *Store) saveConfig(uid string, cfg map[string]any, ifMatch string, commit func(string, []byte) error) (string, error) {
 	filtered := make(map[string]any)
 	for _, key := range syncFields {
 		if v, ok := cfg[key]; ok {
@@ -464,39 +491,72 @@ func (s *Store) SaveConfig(uid string, cfg map[string]any, ifMatch string) (stri
 	if err != nil {
 		return "", err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cur, _ := os.ReadFile(s.userConfigPath(uid))
+	mu := &s.locksFor(uid).config
+	mu.Lock()
+	defer mu.Unlock()
+	cur, guarded, err := s.readConfig(uid)
+	if err != nil {
+		return "", err
+	}
 	curRev := configRev(cur)
-	guardPath := s.userConfigPath(uid) + ".guard"
 	if ifMatch != "" {
 		if curRev != ifMatch {
 			return curRev, errConfigConflict
 		}
-	} else if guard, _ := os.ReadFile(guardPath); string(guard) == curRev && !bytes.Equal(b, cur) {
-		return curRev, errConfigConflict
+	} else if guarded {
+		if !bytes.Equal(b, cur) {
+			return curRev, errConfigConflict
+		}
+		return curRev, nil
 	}
 	if err := os.MkdirAll(s.userDir(uid), 0o755); err != nil {
 		return "", err
 	}
-	if err := atomicWrite(s.userConfigPath(uid), b); err != nil {
+	path := s.userConfigPath(uid)
+	if ifMatch != "" {
+		path = s.protectedConfigPath(uid)
+	}
+	if err := commit(path, b); err != nil {
 		return "", err
 	}
-	rev := configRev(b)
-	if ifMatch != "" {
-		// 记下"这一版是带版本号写入的"，供上面的无条件写入判断
-		if err := atomicWrite(guardPath, []byte(rev)); err != nil {
-			return "", err
-		}
+	return configRev(b), nil
+}
+
+// Protection is monotonic: after a conditional save, old clients may replay the
+// same bytes but never change them. Commit both the data and that fact with one
+// rename. Legacy files stay untouched once the protected snapshot exists.
+func (s *Store) protectedConfigPath(uid string) string {
+	return filepath.Join(s.userDir(uid), "config.protected.json")
+}
+
+func (s *Store) readConfig(uid string) ([]byte, bool, error) {
+	b, err := os.ReadFile(s.protectedConfigPath(uid))
+	if err == nil {
+		return b, true, nil
 	}
-	return rev, nil
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, false, err
+	}
+	path := s.userConfigPath(uid)
+	b, err = os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	guard, err := os.ReadFile(path + ".guard")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, false, err
+	}
+	return b, string(guard) == configRev(b), nil
 }
 
 func (s *Store) LoadConfig(uid string) (map[string]any, string, error) {
-	b, err := os.ReadFile(s.userConfigPath(uid))
-	if errors.Is(err, os.ErrNotExist) {
-		return make(map[string]any), "0", nil
-	}
+	mu := &s.locksFor(uid).config
+	mu.Lock()
+	defer mu.Unlock()
+	b, _, err := s.readConfig(uid)
 	if err != nil {
 		return nil, "", err
 	}

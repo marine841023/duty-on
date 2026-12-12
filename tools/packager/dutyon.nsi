@@ -28,10 +28,16 @@
 !define AUTORUN_REGKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 
 Name "${APP_NAME} ${APP_VERSION} (${APP_NAME_CN})"
-OutFile "..\dist\DutyOn_${APP_VERSION}_x64-setup.exe"
+OutFile "${SETUP_OUT}"
+VIProductVersion "${APP_VERSION}.0"
+VIAddVersionKey /LANG=1033 "ProductName" "DutyOn"
+VIAddVersionKey /LANG=1033 "OriginalFilename" "DutyOn_${APP_VERSION}_x64-setup.exe"
+VIAddVersionKey /LANG=1033 "FileDescription" "DutyOn installer"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "DutyOn"
+VIAddVersionKey /LANG=1033 "FileVersion" "${APP_VERSION}"
+VIAddVersionKey /LANG=1033 "ProductVersion" "${APP_VERSION}"
 Unicode True
 InstallDir "$LOCALAPPDATA\${APP_NAME}"
-InstallDirRegKey HKCU "${APP_REGKEY}" "InstallDir"
 RequestExecutionLevel user
 
 ; ---- 图标与界面 ----
@@ -121,27 +127,17 @@ Var AutoStartState
 ;   MANUFACTURER/DutyOn 与 PRODUCTNAME/DutyOn 同名，实测本机 1.3.1 安装后
 ;   写入 [HKCU\Software\DutyOn\DutyOn] 默认值 = 安装目录。
 ; 1.x 与 2.0 均读写该键 => 双向交替恢复闭环。
-!macro TryOldRoot root
-  ${If} $R9 == ""
-    ${IfThen} ${FileExists} "${root}\dutyon-pet.exe" ${|} StrCpy $R9 "${root}" ${|}
-    ${If} $R9 == ""
-      ${IfThen} ${FileExists} "${root}\duty-on.exe" ${|} StrCpy $R9 "${root}" ${|}
-      ${If} $R9 == ""
-        ${IfThen} ${FileExists} "${root}\TraePet.exe" ${|} StrCpy $R9 "${root}" ${|}
-      ${EndIf}
-    ${EndIf}
-  ${EndIf}
-!macroend
+!include "previous-install.nsh"
 
 Function DetectPreviousInstallDir
   StrCpy $R9 ""
   ; 1) 1.x Tauri 恢复键（HKCU Software\DutyOn\DutyOn 默认值；2.0 也写）
   ReadRegStr $0 HKCU "Software\${APP_NAME}\${APP_NAME}" ""
-  ${IfThen} $0 != "" ${|} StrCpy $R9 $0 ${|}
+  !insertmacro TryOldRoot "$0"
   ; 2) 2.0 命名值（老版本 2.0.0 写过）
   ${If} $R9 == ""
     ReadRegStr $0 HKCU "${APP_REGKEY}" "InstallDir"
-    ${IfThen} $0 != "" ${|} StrCpy $R9 $0 ${|}
+    !insertmacro TryOldRoot "$0"
   ${EndIf}
   ; 3) 全盘特征文件扫描（C~G 常见自定义位置；注册表被清的机器）
   ${If} $R9 == ""
@@ -200,33 +196,15 @@ Section "install"
   RMDir /r "$INSTDIR\_up_"
   Delete "$SMPROGRAMS\DutyOn.lnk"
 
-  ; 1.0 僵尸自启项清理（目录已删但 Run 项残留，指向失效路径）
-  ${IfNot} ${FileExists} "D:\TraePet\TraePet.exe"
+  ; Remove only the old startup command belonging to this installation.
+  ReadRegStr $0 HKCU "${AUTORUN_REGKEY}" "TraePet"
+  ${If} $0 == '$INSTDIR\TraePet.exe'
+  ${OrIf} $0 == '"$INSTDIR\TraePet.exe"'
     DeleteRegValue HKCU "${AUTORUN_REGKEY}" "TraePet"
   ${EndIf}
 
-  File "..\..\device\build\Release\${APP_EXE}"
-  File "..\..\device\build\Release\glfw3.dll"
-  SetOutPath "$INSTDIR\hooks"
-  File "..\..\hooks\trae-hook-bridge.ps1"
-  SetOutPath "$INSTDIR"
-  File /nonfatal "..\..\LICENSE"
-
-  ; Cubism SDK 5 运行时从 <exe>/FrameworkShaders 加载 GL shader，
-  ; 缺失时 Live2D 模型渲染空白（ImGui 不受影响）——2026-08-30 实测故障
-  SetOutPath "$INSTDIR\FrameworkShaders"
-  File /r "..\..\device\build\Release\FrameworkShaders\*.*"
-
-  ; 内置 Live2D 模型（发布布局 <exe>/assets/live2d，main.cpp 约定）
-  SetOutPath "$INSTDIR\assets\live2d"
-  File /r "..\..\frontend\assets\live2d\*.*"
-
-  ; 事件提示音（欢迎/开始/结束/提醒）：发布 <exe>/assets/device/sounds，
-  ; PC 端「动作设定·试听」未绑定自定义时播放系统默认音频（find_sounds_dir）
-  SetOutPath "$INSTDIR\assets\device\sounds"
-  File /r "..\..\frontend\assets\device\sounds\*.*"
-  SetOutPath "$INSTDIR\assets\device"
-  File "..\..\frontend\assets\device\font-noto-sc.otf"
+  ; Identical staged inputs for the installer and the update archive.
+  File /r "${PAYLOAD}\*"
 
   ; 开机自启（按选项页勾选状态）
   SetOutPath "$INSTDIR"
@@ -279,6 +257,7 @@ Section "Uninstall"
   RMDir "$INSTDIR\hooks"
   Delete "$INSTDIR\uninstall.exe"
   Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\NOTICE"
   RMDir /r "$INSTDIR\FrameworkShaders"
   RMDir /r "$INSTDIR\assets"
   RMDir "$INSTDIR"

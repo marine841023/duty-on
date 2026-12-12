@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(dutyon-2.0 VERSION 2.0.27 LANGUAGES C CXX)
+project(dutyon-2.0 VERSION 2.0.28 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,14 +35,33 @@ message(STATUS "Building for: ${PLATFORM_NAME}")
 #   下载: https://www.live2d.com/download/cubism-sdk/download-native/
 #   目录: third_party/CubismNativeSdk/{Core,Framework}
 # ---------------------------------------------------------------------------
-set(CUBISM_SDK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/third_party/CubismNativeSdk")
+set(CUBISM_SDK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/third_party/CubismNativeSdk" CACHE PATH "Cubism Native SDK 5-r.5 root")
 set(CUBISM_CORE_PATH "${CUBISM_SDK_PATH}/Core")
 set(CUBISM_FRAMEWORK_PATH "${CUBISM_SDK_PATH}/Framework")
 
-if(NOT EXISTS "${CUBISM_CORE_PATH}/include")
-    message(WARNING
-        "Cubism Native SDK not found at ${CUBISM_SDK_PATH}. "
-        "Download it from live2d.com and place Core/ + Framework/ there.")
+function(require_device_file path)
+    if(NOT EXISTS "${path}")
+        message(FATAL_ERROR "Missing build dependency: ${path}. See device/README.md for setup.")
+    endif()
+endfunction()
+
+require_device_file("${CUBISM_CORE_PATH}/include/Live2DCubismCore.h")
+require_device_file("${CUBISM_FRAMEWORK_PATH}/src/CubismFramework.hpp")
+if(WIN32)
+    set(GLEW_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/deps/glew-2.2.0" CACHE PATH "GLEW 2.2.0 Windows binary distribution")
+    require_device_file("${GLEW_ROOT}/include/GL/glew.h")
+    require_device_file("${GLEW_ROOT}/lib/Release/x64/glew32s.lib")
+    require_device_file("${CUBISM_CORE_PATH}/lib/${CUBISM_CORE_LIB_DIR}/Live2DCubismCore_MD.lib")
+    require_device_file("${CUBISM_FRAMEWORK_PATH}/src/Rendering/OpenGL/Shaders/Standard/FragShaderSrc.frag")
+else()
+    require_device_file("${CUBISM_CORE_PATH}/lib/${CUBISM_CORE_LIB_DIR}/libLive2DCubismCore.a")
+endif()
+
+set(HTTPLIB_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/deps/httplib" CACHE PATH "Directory containing cpp-httplib v0.18.7 httplib.h")
+require_device_file("${HTTPLIB_INCLUDE_DIR}/httplib.h")
+file(STRINGS "${HTTPLIB_INCLUDE_DIR}/httplib.h" httplib_version_line REGEX "^#define CPPHTTPLIB_VERSION ")
+if(NOT httplib_version_line STREQUAL "#define CPPHTTPLIB_VERSION \"0.18.7\"")
+    message(FATAL_ERROR "Expected cpp-httplib v0.18.7 in ${HTTPLIB_INCLUDE_DIR}; see device/README.md")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -54,10 +73,10 @@ set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
 
 FetchContent_Declare(json
     GIT_REPOSITORY https://github.com/nlohmann/json.git
-    GIT_TAG v3.11.3)
+    GIT_TAG 9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03) # v3.11.3
 FetchContent_Declare(stb
     GIT_REPOSITORY https://github.com/nothings/stb.git
-    GIT_TAG master)
+    GIT_TAG 2c980bb59875b0d32144a71867fbdebb2f77cd20)
 
 if(WIN32)
     # PC 端：GLFW（窗口）+ ImGui（UI 叠加层）+ FreeType（字体 hinting 光栅化）
@@ -65,21 +84,19 @@ if(WIN32)
     # （低分辨率屏 ui_scale<1 时尤为明显），FreeType 走 TrueType 原生
     # hinting，笔画对齐像素网格，同字号清晰得多。
     # httplib（cpp-httplib 单头）：内嵌 HTTP 服务器（原 duty-on.exe 的
-    # /hook 接收 + 硬件显示只读 API，单进程化）。网络受限，随仓库分发
+    # /hook 接收 + 硬件显示只读 API，单进程化）。两平台均需手动准备
     # 单头文件（third_party/deps/httplib/httplib.h），不走 FetchContent。
     # Windows 无 cpr：HTTP 客户端轮询（ApiClient）仅设备端使用，PC 端
     # 内嵌后端直连，零 libcurl/cpr 依赖（少分发 cpr.dll + libcurl.dll）。
     FetchContent_Declare(glfw
         GIT_REPOSITORY https://github.com/glfw/glfw.git
-        GIT_TAG 3.4)
+        GIT_TAG 7b6aead9fb88b3623e3b3725ebb42670cbe4c579) # 3.4
     FetchContent_Declare(imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG v1.91.5
-        GIT_SHALLOW TRUE)
+        GIT_TAG f401021d5a5d56fe2304056c391e78f81c8d4b8f) # v1.91.5
     FetchContent_Declare(freetype
         GIT_REPOSITORY https://github.com/freetype/freetype.git
-        GIT_TAG VER-2-13-3
-        GIT_SHALLOW TRUE)
+        GIT_TAG 42608f77f20749dd6ddc9e0536788eaad70ea4b5) # VER-2-13-3
     # 只要 TTF/TTC 光栅化：关掉 zlib/bzip2/png/harfbuzz/brotli 子依赖
     set(FT_DISABLE_ZLIB ON)
     set(FT_DISABLE_BZIP2 ON)
@@ -98,7 +115,7 @@ else()
     # ARM Linux：系统 EGL + GLES3 + cpr（设备端轮询 PC 的 /api/status）
     FetchContent_Declare(cpr
         GIT_REPOSITORY https://github.com/libcpr/cpr.git
-        GIT_TAG 1.10.5)
+        GIT_TAG 3b15fa82ea74739b574d705fea44959b58142eb8) # 1.10.5
     # 交叉编译（CMAKE_CROSSCOMPILING，见 cmake/aarch64-toolchain.cmake）：
     # Windows 宿主无 pkg-config.exe —— 变量直接指向 device/sysroot（从设备
     # 拉回的 EGL/GBM/DRM/GLES 头文件 + .so，见 aarch64-toolchain.cmake 注释）
@@ -157,7 +174,6 @@ target_link_directories(cubism_framework PUBLIC
 # Windows 下 Cubism Framework 需要链接桌面 OpenGL + GLEW（官方 glew-2.2.0
 # win32 release 包：include/GL/glew.h + lib/Release/x64/glew32s.lib 静态库）
 if(WIN32)
-    set(GLEW_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/deps/glew-2.2.0")
     target_include_directories(cubism_framework PUBLIC "${GLEW_ROOT}/include")
     target_compile_definitions(cubism_framework PUBLIC GLEW_STATIC)
     target_link_libraries(cubism_framework PUBLIC
@@ -217,6 +233,7 @@ set(SOURCES
 
 if(WIN32)
     # 环境变量门控的诊断工具（DUTYON_FT_PROBE / DUTYON_MEM），从 main.cpp 抽出
+    configure_file(resources/app-version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app-version.rc" @ONLY)
     # 内嵌后端（原 src-tauri Rust 后端的 C++ 移植：状态机/IDE 扫描/指标
     # 采样/hook 安装器/HTTP 服务器/服务聚合）
     list(APPEND SOURCES
@@ -225,6 +242,7 @@ if(WIN32)
         src/platform/secondary_cursor_barrier_win32.cpp
         src/platform/turzx_display_win32.cpp
         resources/app.rc
+        "${CMAKE_CURRENT_BINARY_DIR}/app-version.rc"
         src/debug_diag.cpp
         src/backend/state_manager.cpp
         src/backend/ide_scanner.cpp
@@ -263,11 +281,11 @@ target_include_directories(dutyon-pet PRIVATE
     ${stb_SOURCE_DIR}
 )
 
-# cpp-httplib 单头文件（third_party/deps/httplib/httplib.h 随仓库分发）：
+# cpp-httplib 单头文件（手动准备 v0.18.7，见 device/README.md）：
 # PC 端内嵌后端服务器 + 设备端 captive portal（AP 配网页）都用它，两平台均需
 # 该 include 目录。设备端交叉编译无需额外链接（纯 POSIX socket + 已链 pthread）。
 target_include_directories(dutyon-pet PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/deps/httplib)
+    "${HTTPLIB_INCLUDE_DIR}")
 
 # SHA-256 单头（third_party/deps/sha256/sha256.h）：云同步清单哈希 +
 # 升级包完整性校验（cloud_client.cpp）
@@ -321,6 +339,8 @@ if(WIN32)
     # 相对路径由 live2d_renderer.cpp 的 FrameworkLoadFile 解析到 exe 同目录）。
     # 构建后把 Standard 版 shader 复制到输出目录的 FrameworkShaders/ 下。
     add_custom_command(TARGET dutyon-pet POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:glfw>" "$<TARGET_FILE_DIR:dutyon-pet>"
         COMMAND ${CMAKE_COMMAND} -E make_directory
             "$<TARGET_FILE_DIR:dutyon-pet>/FrameworkShaders"
         COMMAND ${CMAKE_COMMAND} -E copy_directory

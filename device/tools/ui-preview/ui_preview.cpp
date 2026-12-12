@@ -18,7 +18,7 @@
 #include <stb_image_write.h>
 
 #include "ui/i18n.h"
-#include "ui/task_panel.h"
+#include "ui/scene_layout.h"
 
 using namespace dutyon;
 
@@ -100,11 +100,12 @@ void finish(PetStatus& st) {
 }
 
 void renderSecondary(TaskPanel& ui, const Scene& sc) {
-    const auto layout = secondaryDisplayLayout(sc.W, sc.H, sc.display_settings);
+    const auto scene = secondarySceneLayout(ui, sc.mode, sc.W, sc.H, sc.display_settings,
+                                            (int)sc.status.sessions.size());
+    const auto& layout = scene.display;
     const auto& pet = layout.pet;
-    const bool show_header_metrics = sc.display_settings.show_metrics && layout.metrics == SecondaryMetrics::Hidden;
-    const auto screen = ui.screenLayout(sc.mode, pet.w, pet.h, (int)sc.status.sessions.size(),
-                                        0.f, true, show_header_metrics);
+    const auto& screen = scene.screen;
+    const bool show_header_metrics = scene.header_metrics;
     auto viewport = [&](const DisplayRegion& region) {
         glViewport(region.x, sc.H - region.y - region.h, region.w, region.h);
         glScissor(region.x, sc.H - region.y - region.h, region.w, region.h);
@@ -171,9 +172,10 @@ void renderScene(TaskPanel& ui, const Scene& sc) {
         ui.renderPairing("482915", sc.waiting, sc.wifi_just_ok, W, H);
     } else {
         const bool voice = sc.mode == "voice";
-        const float panel_h = voice ? ui.voicePanelHeight((int)sc.voice_cmds.size(), W, H) : 0.0f;
-        const auto layout = ui.screenLayout(sc.mode, W, H,
-            sc.pc_ready ? (int)sc.status.sessions.size() : 0, panel_h);
+        const auto scene = deviceSceneLayout(ui, sc.mode, W, H, sc.pc_ready,
+            (int)sc.status.sessions.size(), (int)sc.voice_cmds.size());
+        const auto& layout = scene.screen;
+        const float panel_h = scene.voice_height;
         ui.renderBackdrop(sc.pc_ready && sc.mode != "frame" ? sc.status.overall_state : "sleeping",
                           W, H, layout.character_x, layout.character_y,
                           layout.character_w, layout.character_h);
@@ -206,6 +208,10 @@ int main(int argc, char** argv) {
     if (argc > 4) {
         int n = 0;
         stbi_uc* px = stbi_load(argv[4], &g_char_w, &g_char_h, &n, 4);
+        if (!px) {
+            fprintf(stderr, "Cannot decode character image: %s\n", argv[4]);
+            return 1;
+        }
         if (px) {
             glGenTextures(1, &g_char_tex);
             glBindTexture(GL_TEXTURE_2D, g_char_tex);
@@ -219,7 +225,10 @@ int main(int argc, char** argv) {
 
     I18n::setLang("zh-CN");
     TaskPanel ui;
-    if (!ui.init(argv[1], argv[2])) fprintf(stderr, "font load failed: %s\n", argv[1]);
+    if (!ui.init(argv[1], argv[2])) {
+        fprintf(stderr, "font load failed: %s\n", argv[1]);
+        return 1;
+    }
 
     std::vector<Scene> scenes;
     auto add = [&](Scene s) {
@@ -378,13 +387,20 @@ int main(int argc, char** argv) {
         glGenFramebuffers(1, &fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            fprintf(stderr, "Incomplete preview framebuffer: %s\n", sc.name.c_str());
+            return 1;
+        }
         renderScene(ui, sc);
         std::vector<unsigned char> px((size_t)sc.W * sc.H * 4);
         glReadPixels(0, 0, sc.W, sc.H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
         for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
         stbi_flip_vertically_on_write(1);
         const std::string path = std::string(argv[3]) + "/" + sc.name + ".png";
-        stbi_write_png(path.c_str(), sc.W, sc.H, 4, px.data(), sc.W * 4);
+        if (!stbi_write_png(path.c_str(), sc.W, sc.H, 4, px.data(), sc.W * 4)) {
+            fprintf(stderr, "Cannot write preview: %s\n", path.c_str());
+            return 1;
+        }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glDeleteFramebuffers(1, &fbo);
         glDeleteTextures(1, &tex);

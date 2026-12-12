@@ -276,8 +276,11 @@ fi
 
 # POST to the pet's HTTP server with a 2s timeout. Never block the AI.
 if command -v curl >/dev/null 2>&1; then
-  if curl -s -m 2 -X POST -H "Content-Type: application/json" -d "$body" "$PET_URL" >/dev/null 2>&1; then
-    write_log "POST ok"
+  if status=$(curl -s -m 2 -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d "$body" "$PET_URL" 2>/dev/null); then
+    case "$status" in
+      2[0-9][0-9]) write_log "POST ok (HTTP $status)" ;;
+      *) write_log "POST failed (HTTP $status)" ;;
+    esac
   else
     write_log "POST failed (curl exit $?)"
   fi

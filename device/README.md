@@ -44,7 +44,7 @@ device/
 │   │   ├── state_manager.cpp   #   多会话状态机
 │   │   ├── ide_scanner.cpp     #   IDE 窗口扫描（检测 IDE 关闭）
 │   │   ├── sys_monitor.cpp     #   CPU/RAM/GPU/网络指标采样（含 NVML）
-│   │   ├── hooks_installer.cpp #   IDE hook 幂等安装（5 IDE）
+│   │   ├── hooks_installer.cpp #   IDE hook 幂等安装（7 IDE）
 │   │   ├── autostart.cpp       #   开机自启（注册表）
 │   │   └── backend_service.cpp #   后端聚合服务
 │   ├── platform/
@@ -68,36 +68,45 @@ device/
 
 | 依赖 | PC (Windows) | ARM Linux | 说明 |
 |---|---|---|---|
-| Cubism Native SDK | 需手动下载 | 需手动下载 | Live2D 官方 SDK，放入 `third_party/CubismNativeSdk/` |
+| Cubism Native SDK 5-r.5 | 需手动下载 | 需手动下载 | Live2D 官方 SDK，放入 `third_party/CubismNativeSdk/` |
 | GLEW 2.2.0 | 需手动下载 | — | Cubism Framework 依赖，放入 `third_party/deps/glew-2.2.0/` |
-| cpp-httplib | 需手动下载 | 需手动下载 | 单头文件放入 `third_party/deps/httplib/httplib.h`，设备配网页也使用 |
-| GLFW | FetchContent | — | 窗口 + OpenGL 上下文 |
-| ImGui + FreeType | FetchContent | — | UI 叠加层（FreeType 保证小字号 CJK 清晰） |
-| nlohmann/json | FetchContent | FetchContent | JSON 解析 |
-| stb | FetchContent | FetchContent | 图像纹理解码 |
-| cpr | — | FetchContent | HTTP 客户端（仅设备端轮询） |
+| cpp-httplib v0.18.7 | 需手动下载 | 需手动下载 | 单头文件放入 `third_party/deps/httplib/httplib.h`，设备配网页也使用 |
+| GLFW 3.4 | FetchContent | — | 窗口 + OpenGL 上下文 |
+| ImGui 1.91.5 + FreeType 2.13.3 | FetchContent | — | UI 叠加层（FreeType 保证小字号 CJK 清晰） |
+| nlohmann/json 3.11.3 | FetchContent | FetchContent | JSON 解析 |
+| stb `2c980bb59875` | FetchContent | FetchContent | 图像纹理解码 |
+| cpr 1.10.5 | — | FetchContent | HTTP 客户端（仅设备端轮询） |
 | OpenGL 3.3 | 系统 | — | PC 渲染后端 |
-| EGL + GLES3 | — | 系统 | ARM 渲染后端 |
+| EGL + GLES3 + GBM + libdrm | — | 系统 | ARM 渲染后端 |
 
-Windows 端零 libcurl/cpr 依赖（少分发 cpr.dll + libcurl.dll）。
+Windows 不需要 cpr/libcurl。上表中手动下载项不随 Git 分发；以下路径相对 `device/`：
+
+- [Cubism Native SDK](https://www.live2d.com/sdk/download/native/)：同一 5-r.5 SDK 的 `Core/` 和 `Framework/` 放到 `third_party/CubismNativeSdk/`。可用 `-DCUBISM_SDK_PATH=...` 指向其他位置。
+- [GLEW Windows 二进制包](https://glew.sourceforge.net/)：`third_party/deps/glew-2.2.0/` 下须有 `include/GL/glew.h` 和 `lib/Release/x64/glew32s.lib`（可覆盖 `GLEW_ROOT`）。
+- [cpp-httplib v0.18.7 单头](https://raw.githubusercontent.com/yhirose/cpp-httplib/v0.18.7/httplib.h)：保存为 `third_party/deps/httplib/httplib.h`（可覆盖 `HTTPLIB_INCLUDE_DIR`）；上游文件 SHA-256 为 `4770f8ea3d3fcd27b0b713c783d9b53bce3baddbd5adad13714011df96142526`。
+- `third_party/deps/sha256/sha256.h` 随仓库提供，不用下载。
+
+FetchContent 首次配置需要 Git 和网络。离线时，为每个对应依赖传入固定提交的**源码根目录**，例如 `-DFETCHCONTENT_SOURCE_DIR_GLFW=D:/deps/glfw-3.4`。Windows 使用 JSON、STB、GLFW、IMGUI、FREETYPE 五个覆盖项；覆盖本地目录时 CMake 不校验其提交。
 
 ## 构建
 
 ### Windows（开发/测试）
 
 ```powershell
-cd device
-cmake -B build -G "Visual Studio 17 2022" -A x64
-cmake --build build --config Release
-.\build\Release\dutyon-pet.exe
+# 仓库根目录；使用 VS 2022 x64 C++ 工具、Windows SDK、CMake 3.21+ 和 Git
+cmake -S device -B device/build -G "Visual Studio 17 2022" -A x64
+cmake --build device/build --config Release --parallel 4
+.\device\build\Release\dutyon-pet.exe
 ```
 
 ### ARM Linux（交叉编译）
 
 ```bash
-cd device
-cmake -B build -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-toolchain.cmake
-cmake --build build -j$(nproc)
+# 仓库根目录；需 Ninja、tools/cross/ 下的 Arm GNU 13.2.Rel1、device/sysroot/
+cmake -G Ninja -S device -B device/build-cross \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-toolchain.cmake \
+  -DCMAKE_BUILD_TYPE=Release -DCPR_ENABLE_SSL=OFF
+cmake --build device/build-cross --parallel
 ```
 
 ### Windows 使用与打包
@@ -106,7 +115,7 @@ cmake --build build -j$(nproc)
 角色右键仍打开完整设置菜单。启动会自动刷新 Hook 配置；Codex 信任、事件投递和已安装
 是不同状态，排查见 [Hook Review](../docs/hook-review.md)。
 
-在仓库根目录执行 `powershell -File tools/build-package.ps1`，产物位于 `tools/dist/`。
+Windows Release 链接后，`device/build/Release/` 内的 `dutyon-pet.exe`、`glfw3.dll` 和 `FrameworkShaders/` 可供打包脚本读取。在仓库根目录执行 `powershell -File tools/build-package.ps1`，产物位于 `tools/dist/`。
 安装包及升级包包含 `hooks/`，运行时无需依赖源码目录。
 独立后端与桥接测试命令见 [贡献说明](../CONTRIBUTING.md)。
 
@@ -126,7 +135,7 @@ cmake --build build -j$(nproc)
 部署时必须同步二进制和以下脚本到 `/opt/dutyon/`，使用 LF 换行并赋予执行权限：
 `wifi-common.sh`、`wifi-ap.sh`、`wifi-client.sh`、`wifi-off.sh`、`arp-keepalive.sh`。
 其中 `wifi-common.sh` 是其他 Wi-Fi 脚本的运行依赖，不能遗漏。
-现有自动同步与部署脚本已包含这些文件。
+自动同步和部署脚本会把这些文件与程序、模型、着色器和声音一起打包。首次连接前，须通过独立可信渠道核对设备 SSH 主机指纹并登记到 known_hosts。设备须有 Python 3、支持 renameat2 交换目录的 libc 和文件系统，以及足够的 /opt 空间用于上传和暂存。重启健康检查失败会尝试切回旧版；成功后不保留长期备份。
 
 异常输入和退出流程测试见 [设备端审查记录](../docs/device-review.md)。
 
@@ -136,8 +145,9 @@ cmake --build build -j$(nproc)
 `bash device/tools/ui-preview/run.sh` 会用桌面 OpenGL 编译同一份绘制代码，把各模式、
 各引导画面的竖屏和横屏渲染成 PNG，输出到 `device/build/ui-preview/out/`。
 时钟字体和角色图片不在仓库里，需从设备取回放到 `device/build/ui-preview/`
-（`font-clock.ttf`、`char.gif`）；缺少时钟字体会回退到正文字体。
-预览里的布局是照着 `main.cpp` 设备端分支写的，改布局时两边要一起改。
+（`font-clock.ttf`、`char.gif`），也可通过 `PREVIEW_CLOCK_FONT`、`PREVIEW_CHARACTER` 指定本地路径。
+脚本还需要 `frontend/assets/device/font-noto-sc.otf`；输入缺失会报错退出，不会自动取设备资源。
+预览和主程序共用 `src/ui/scene_layout.h` 中的布局计算。
 同目录的 `snap-to-png.ps1` 用于转换设备 `DUTYON_SNAPSHOT` 抓回的真机截图，
 `capture-desktop.ps1` 用于截取桌面端窗口。
 回归测试建议在电脑交叉编译后上传运行，避免低内存设备同时运行图形服务和编译器。

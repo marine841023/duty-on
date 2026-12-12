@@ -1,5 +1,38 @@
 #pragma once
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <filesystem>
+#include <string>
+
+namespace dutyon {
+// Stage in the same directory. Never open the live file for writing.
+inline bool atomicWritePrivate(const std::string& path, const std::string& data) {
+    const std::filesystem::path target(path);
+    auto parent = target.parent_path();
+    if (parent.empty()) parent = L".";
+    std::error_code ec;
+    std::filesystem::create_directories(parent, ec);
+    wchar_t temp[MAX_PATH]{};
+    if (ec || !GetTempFileNameW(parent.c_str(), L"dut", 0, temp)) return false;
+    HANDLE h = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    bool ok = h != INVALID_HANDLE_VALUE;
+    if (ok) {
+        DWORD written = 0;
+        ok = data.size() <= MAXDWORD &&
+             WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &written, nullptr) &&
+             written == data.size() && FlushFileBuffers(h);
+        if (!CloseHandle(h)) ok = false;
+    }
+    if (ok) ok = MoveFileExW(temp, target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (!ok) DeleteFileW(temp);
+    return ok;
+}
+} // namespace dutyon
+#else
 
 #include <cerrno>
 #include <cstdio>

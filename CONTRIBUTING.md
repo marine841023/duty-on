@@ -19,14 +19,20 @@ Thanks for your interest! Issues and pull requests are welcome.
 ## Development setup
 
 2.0 is a single-process C++ application (embedded HTTP server + state machine
-+ native Live2D client). See `device/README.md` for prerequisites.
++ native Live2D client). Install the VS 2022 x64 C++ tools, Windows SDK, CMake 3.21+, and Git.
+Before configuring, prepare Cubism 5-r.5, GLEW 2.2.0, and cpp-httplib v0.18.7
+as described in [device/README.md](device/README.md). Run from the repository root:
 
 ```powershell
-cd device
-cmake -B build -G "Visual Studio 17 2022" -A x64
-cmake --build build --config Release
-.\build\Release\dutyon-pet.exe
+cmake -S device -B device/build -G "Visual Studio 17 2022" -A x64
+cmake --build device/build --config Release --parallel 4
+.\device\build\Release\dutyon-pet.exe
 ```
+
+The standalone C++ tests need no graphics SDK. They use nlohmann/json 3.11.3
+from `device/third_party/deps/json-3.11.3/include/` if present, otherwise CMake
+fetches the pinned revision. For offline builds, pass `-DJSON_INCLUDE_DIR=...`
+pointing to the directory containing `nlohmann/json.hpp`.
 
 The application build needs no npm. Hook bridge regression tests use Node.js
 and Windows PowerShell. From the repository root:
@@ -40,7 +46,7 @@ node hooks/tests/bridge.test.cjs
 
 See [Hook review](docs/hook-review.md) for protocol details and limitations.
 Package a Release build with `powershell -File tools/build-package.ps1`;
-all packages are written to `tools/dist/` and stay out of Git.
+install NSIS locally first. Packages default to `tools/dist/`. To avoid overwriting a release, use a fresh `-Dist` directory and verify it with `tools/verify-releases.ps1 -Dist <dir> -LocalOnly`. See the [system validation matrix](docs/refactor-validation.md) for additional regression commands and scope.
 
 ## Conventions
 

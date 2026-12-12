@@ -3,6 +3,8 @@
 #include "backend/ide_scanner.h"
 #ifdef _WIN32
 #include "backend/hooks_installer.h"
+#include "config/user_config.h"
+#include <windows.h>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -639,6 +641,30 @@ struct TestHome {
     }
 };
 
+void configPersistenceTests() {
+    TestHome home;
+    const auto path = home.path / ".dutyon" / "config.json";
+    fs::create_directories(path.parent_path());
+    writeJson(path, {{"foreign", 17}});
+    dutyon::UserConfigStore::saveFlip(true);
+    auto original = readJson(path);
+    check(original.at("flipHorizontal") == true && original.at("foreign") == 17,
+          "atomic update preserves unrelated fields");
+
+    HANDLE reader = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(reader != INVALID_HANDLE_VALUE, "hold destination to simulate replace failure");
+    dutyon::UserConfigStore::saveFlip(false);
+    CloseHandle(reader);
+    check(readJson(path) == original, "failed replace leaves original intact");
+    check(std::distance(fs::directory_iterator(path.parent_path()), fs::directory_iterator{}) == 1,
+          "failed replace cleans staging file");
+    std::ofstream(path) << "{bad";
+    dutyon::UserConfigStore::saveFlip(false);
+    std::ifstream in(path);
+    check(std::string(std::istreambuf_iterator<char>(in), {}) == "{bad", "preserve damaged config");
+}
+
 // Claude Code keeps hooks beside unrelated user settings (env, permissions).
 void claudeInstallerTests(const std::string& hooks, const fs::path& home) {
     const auto path = home / L"claude 配置" / "settings.json";
@@ -805,6 +831,7 @@ int main(int argc, char** argv) {
         alertRoundCapTests();
 #ifdef _WIN32
         check(argc == 2, "pass hooks source directory");
+        configPersistenceTests();
         installerTests(argv[1]);
 #endif
         std::cout << "All backend regression checks passed\n";

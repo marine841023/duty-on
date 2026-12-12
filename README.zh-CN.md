@@ -13,7 +13,7 @@
 
 [English](README.md) · **简体中文**
 
-[官网下载与云空间](https://dutyon.megrezsoft.com/#download) · [GitHub Releases](https://github.com/marine841023/duty-on/releases/latest) · [Gitee Releases](https://gitee.com/megrezsoft/duty-on/releases) · [v2.0.27 更新说明](docs/release-notes/v2.0.27.md)
+[官网下载与云空间](https://dutyon.megrezsoft.com/#download) · [GitHub Releases](https://github.com/marine841023/duty-on/releases/latest) · [Gitee Releases](https://gitee.com/megrezsoft/duty-on/releases) · [v2.0.28 更新说明](docs/release-notes/v2.0.28.md)
 
 </div>
 
@@ -44,7 +44,7 @@
 
 ## 下载与快速开始
 
-### 当前版本：**v2.0.27**（[查看更新说明](docs/release-notes/v2.0.27.md)）
+### 当前版本：**v2.0.28**（[查看更新说明](docs/release-notes/v2.0.28.md)）
 
 | 平台 | 获取方式 |
 |---|---|
@@ -145,16 +145,15 @@ Windows 专属副屏支持「禁止鼠标进入」（按住 **Ctrl + Alt** 临�
 
 ### 桌面端（Windows）
 
-需要预先准备 [Live2D Cubism Native SDK](https://www.live2d.com/sdk/download/native/)（放置于 `device/third_party/CubismNativeSdk/`）及 GLEW 等依赖，完整前置说明见 [device/README.md](device/README.md)。
+使用 VS 2022 的 x64 C++ 工具、Windows SDK、CMake（此生成器需要 3.21+）和 Git。克隆后、首次配置前，按 [device/README.md](device/README.md) 放置 Cubism Native SDK 5-r.5、GLEW 2.2.0 Windows 二进制包和 cpp-httplib v0.18.7 单头文件。其余桌面依赖由 CMake 按固定提交获取，也可以指定本地源码。
 
 ```powershell
 git clone -b v2.0-dev https://github.com/marine841023/duty-on.git
-cd duty-on/device
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release --target dutyon-pet --parallel 4
+cd duty-on
+cmake -S device -B device/build -G "Visual Studio 17 2022" -A x64
+cmake --build device/build --config Release --parallel 4
 
 # 打包 NSIS 安装器、分发 ZIP 与 OTA 升级包（输出到 tools/dist/）
-cd ..
 powershell -File tools/build-package.ps1
 ```
 
@@ -163,7 +162,7 @@ powershell -File tools/build-package.ps1
 ```bash
 # 需准备 tools/cross/ (Arm GNU 13.2) 与 device/sysroot/
 cmake -G Ninja -S device -B device/build-cross \
-  -DCMAKE_TOOLCHAIN_FILE=device/cmake/aarch64-toolchain.cmake \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-toolchain.cmake \
   -DCMAKE_BUILD_TYPE=Release -DCPR_ENABLE_SSL=OFF
 cmake --build device/build-cross -j
 powershell .userdata/deploy-cross.ps1
@@ -172,6 +171,7 @@ powershell .userdata/deploy-cross.ps1
 ### 运行回归测试
 
 ```powershell
+# 从仓库根目录执行；无需 Cubism SDK 或 GLEW。
 # C++ 后端与 Hook 安装器测试
 cmake -S device/tests -B device/build/backend-tests -G "Visual Studio 17 2022" -A x64
 cmake --build device/build/backend-tests --config Release --parallel 4
@@ -184,6 +184,8 @@ node hooks/tests/opencode.test.cjs
 # 云服务端 Go 测试
 cd server; go test ./...
 ```
+
+[完整回归测试记录及环境限制](docs/refactor-validation.md)
 
 ---
 

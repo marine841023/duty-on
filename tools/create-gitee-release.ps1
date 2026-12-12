@@ -16,20 +16,10 @@ if (-not $Version) {
 $Version = $Version.TrimStart('v')
 $tag = "v$Version"
 
-$credQuery = Join-Path $env:TEMP 'dutyon-cred-gitee.txt'
-$credOut = Join-Path $env:TEMP 'dutyon-cred-gitee-out.txt'
-[System.IO.File]::WriteAllText($credQuery, "protocol=https`nhost=gitee.com`n")
-Start-Process git -ArgumentList 'credential','fill' -RedirectStandardInput $credQuery `
-  -RedirectStandardOutput $credOut -NoNewWindow -Wait | Out-Null
-$fill = Get-Content $credOut
-$token = ($fill | Where-Object { $_ -match '^password=' }) -replace '^password=', ''
-Remove-Item $credQuery, $credOut -ErrorAction SilentlyContinue
-if (-not $token) { throw 'no credential token for gitee.com' }
+. (Join-Path $PSScriptRoot 'release-credential.ps1')
+$token = Get-ReleaseToken 'gitee.com'
 
 $api = 'https://gitee.com/api/v5/repos/megrezsoft/duty-on'
-$curl = 'C:\Windows\System32\curl.exe'
-if (-not (Test-Path $curl)) { throw 'curl.exe not found' }
-
 $notesPath = Join-Path $root "docs\release-notes\$tag.md"
 if (-not (Test-Path -LiteralPath $notesPath)) { throw "Release notes not found: $notesPath" }
 $lines = Get-Content -LiteralPath $notesPath -Encoding UTF8
@@ -46,18 +36,22 @@ foreach ($a in $assets) {
   if (-not (Test-Path -LiteralPath $a.Path)) { throw "Asset not found: $($a.Path)" }
 }
 
-$code = & $curl -s -o "$env:TEMP\gitee_rel.json" -w '%{http_code}' `
-  "$api/releases/tags/$($tag)?access_token=$token"
+Add-Type -AssemblyName System.Net.Http
+$client = [Net.Http.HttpClient]::new()
+try {
+$auth = [Uri]::EscapeDataString($token)
+$response = $client.GetAsync("$api/releases/tags/${tag}?access_token=$auth").GetAwaiter().GetResult()
 $relId = $null
 $existingNames = @()
-if ($code -eq '200') {
-  $rawRel = Get-Content "$env:TEMP\gitee_rel.json" -Raw -Encoding UTF8
-  if ($rawRel -and $rawRel.Trim() -ne 'null') {
-    $relObj = $rawRel | ConvertFrom-Json
-    $relId = $relObj.id
-    if ($relObj.assets) { $existingNames = @($relObj.assets | ForEach-Object { $_.name }) }
-  }
-}
+try {
+  if ($response.IsSuccessStatusCode) {
+    $relObj = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+    if ($relObj) {
+      $relId = $relObj.id
+      $existingNames = @($relObj.assets | ForEach-Object { $_.name })
+    }
+  } elseif ([int]$response.StatusCode -ne 404) { throw "release lookup failed HTTP $([int]$response.StatusCode)" }
+} finally { $response.Dispose() }
 
 if ($relId) {
   Write-Output "[$tag] release already exists (id $relId) - reusing"
@@ -71,15 +65,14 @@ if ($relId) {
     body             = $bodyText
     prerelease       = $false
   } | ConvertTo-Json -Depth 4
-  [System.IO.File]::WriteAllBytes("$env:TEMP\gitee_body.json", [System.Text.Encoding]::UTF8.GetBytes($payload))
-  $code = & $curl -s -o "$env:TEMP\gitee_rel.json" -w '%{http_code}' -X POST `
-    "$api/releases" -H 'Content-Type: application/json' --data-binary "@$env:TEMP\gitee_body.json"
-  if ($code -ne '201') {
-    Write-Output "[$tag] create failed HTTP $code"
-    Get-Content "$env:TEMP\gitee_rel.json" -Raw
-    throw 'release create failed'
-  }
-  $relId = (Get-Content "$env:TEMP\gitee_rel.json" -Raw -Encoding UTF8 | ConvertFrom-Json).id
+  $body = [Net.Http.StringContent]::new($payload, [Text.Encoding]::UTF8, 'application/json')
+  try {
+    $res = $client.PostAsync("$api/releases", $body).GetAwaiter().GetResult()
+    try {
+      if ([int]$res.StatusCode -ne 201) { throw "release create failed HTTP $([int]$res.StatusCode)" }
+      $relId = ($res.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json).id
+    } finally { $res.Dispose() }
+  } finally { $body.Dispose() }
   Write-Output "[$tag] release created (id $relId)"
 }
 
@@ -89,15 +82,17 @@ foreach ($a in $assets) {
     Write-Output "[$tag] attachment $assetName already exists - skipping"
     continue
   }
-  $code = & $curl -s -o "$env:TEMP\gitee_att.json" -w '%{http_code}' -X POST `
-    "$api/releases/$relId/attach_files?access_token=$token" -F "file=@$($a.Path);type=$($a.Mime)"
-  if ($code -eq '200' -or $code -eq '201') {
-    Write-Output "[$tag] attachment uploaded: $assetName ($([math]::Round((Get-Item $a.Path).Length/1MB,2)) MB)"
-  } else {
-    Write-Output "[$tag] attach failed HTTP $code"
-    Get-Content "$env:TEMP\gitee_att.json" -Raw
-    throw 'attach failed'
-  }
+  $form = [Net.Http.MultipartFormDataContent]::new()
+  try {
+    $part = [Net.Http.StreamContent]::new([IO.File]::OpenRead($a.Path))
+    $form.Add($part, 'file', $assetName)
+    $part.Headers.ContentType = [Net.Http.Headers.MediaTypeHeaderValue]::new($a.Mime)
+    $res = $client.PostAsync("$api/releases/$relId/attach_files?access_token=$auth", $form).GetAwaiter().GetResult()
+    try {
+      if (!$res.IsSuccessStatusCode) { throw "attachment failed HTTP $([int]$res.StatusCode)" }
+      Write-Output "[$tag] attachment uploaded: $assetName"
+    } finally { $res.Dispose() }
+  } finally { $form.Dispose() }
 }
-Remove-Item "$env:TEMP\gitee_rel.json", "$env:TEMP\gitee_body.json", "$env:TEMP\gitee_att.json" -ErrorAction SilentlyContinue
+} finally { $client.Dispose() }
 Write-Output 'DONE'

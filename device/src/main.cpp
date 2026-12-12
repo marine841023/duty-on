@@ -16,7 +16,7 @@
 
 #include <cmath>
 #include <chrono>
-#include <csignal>
+#include <memory>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -45,6 +45,8 @@
 #include <utility>
 #include <vector>
 
+#include "app/process_lifecycle.h"
+#include "app/cubism_session.h"
 #include "config.h"
 #include "api/client.h"
 #include "debug_diag.h"
@@ -59,9 +61,10 @@
 #include "state/machine.h"
 #include "ui/i18n.h"
 #include "ui/ui_renderer.h"
-#include "ui/task_panel.h"
+#include "ui/scene_layout.h"
 #ifdef _WIN32
 #include "backend/backend_service.h"  // 单进程后端（原 duty-on.exe 职责）
+#include "app/hook_menu_job_win32.h"
 #include "platform/sync_progress.h"   // 设备程序自动更新进度窗口
 #include "platform/pair_code_dialog.h"  // 配对码输入弹窗（验证码风格 6 格）
 #include "cloud/cloud_client.h"         // 云端账户：登录/同步/一键更新
@@ -78,12 +81,6 @@
 
 using namespace dutyon;
 using Clock = std::chrono::steady_clock;
-
-static volatile std::sig_atomic_t g_running = true;
-
-void signalHandler(int) {
-    g_running = false;
-}
 
 // GIF 状态动画文件（1.x updateCustomAnimation 回退链：
 // 本状态自身 → sleeping → working/alert 任一可用）
@@ -149,14 +146,16 @@ enum class VoiceSess { None, Listen, Playing };
 // 自动更新并发闸：连接跳变处预判 + launcher 内 exchange 双保险
 static std::atomic<bool> g_syncing{false};
 
-// 计算「待推送源码树」的内容哈希（FNV-1a 64 位 → 16 位十六进制）。文件集与
-// sync-device.ps1 的 tar 一致，故「哈希变」<=>「推送内容变」<=>「需更新」。
+// 对交叉构建输入、部署脚本及运行素材计算更新标识，不依赖本地二进制时间戳。
 // 仅 PC 端计算（设备只存 PC 下发值，无需跨平台一致）。无文件返回空串。
 static std::string computeSourceVersion(const std::string& repo) {
     namespace fs = std::filesystem;
     const char* kRoots[] = {"device/CMakeLists.txt", "device/src",
                             "device/scripts", "frontend/assets/device",
-                            ".userdata/deploy.sh", ".userdata/sync-device.ps1"};
+                            "device/cmake", "frontend/assets/live2d",
+                            "device/third_party/CubismNativeSdk/Framework/src/Rendering/OpenGL/Shaders/StandardES",
+                            ".userdata/deploy.sh", ".userdata/deploy_runtime.py",
+                            ".userdata/device-ssh.ps1", ".userdata/sync-device.ps1"};
     const fs::path base(repo);
     std::vector<fs::path> files;
     for (const char* rel : kRoots) {
@@ -491,79 +490,8 @@ static std::optional<ModelEntry> fetchUserModelFromPC(ApiClient& api,
 }
 #endif
 
-// ---------------------------------------------------------------------------
-// 崩溃诊断：未处理异常时打印出错地址与所在模块（区分自身 bug / 驱动崩溃）
-// ---------------------------------------------------------------------------
-#ifdef _WIN32
-#include <psapi.h>
-static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
-    const void* addr = ep->ExceptionRecord->ExceptionAddress;
-    fprintf(stderr, "[CRASH] code=0x%08lX addr=%p\n",
-            ep->ExceptionRecord->ExceptionCode, addr);
-    HMODULE mods[256];
-    DWORD needed = 0;
-    if (EnumProcessModules(GetCurrentProcess(), mods, sizeof(mods), &needed)) {
-        const DWORD n = needed / sizeof(HMODULE);
-        for (DWORD i = 0; i < n && i < 256; i++) {
-            MODULEINFO mi;
-            char name[MAX_PATH];
-            if (GetModuleInformation(GetCurrentProcess(), mods[i], &mi, sizeof(mi)) &&
-                GetModuleFileNameA(mods[i], name, MAX_PATH)) {
-                const auto* base = static_cast<const BYTE*>(mi.lpBaseOfDll);
-                if (reinterpret_cast<const BYTE*>(addr) >= base &&
-                    reinterpret_cast<const BYTE*>(addr) < base + mi.SizeOfImage) {
-                    fprintf(stderr, "[CRASH] module: %s + 0x%tx\n", name,
-                            reinterpret_cast<const BYTE*>(addr) - base);
-                    break;
-                }
-            }
-        }
-    }
-    fflush(stderr);
-    return EXCEPTION_CONTINUE_SEARCH;
-}
-#endif
-
 int main() {
-    // stdout/stderr 无缓冲（重定向到文件时也实时可见）
-    setvbuf(stdout, nullptr, _IONBF, 0);
-    setvbuf(stderr, nullptr, _IONBF, 0);
-
-#ifdef _WIN32
-    if (getenv("DUTYON_FT_PROBE") && getenv("DUTYON_FT_PROBE")[0] == '1')
-        dutyon::FtProbe();
-
-    // 单实例互斥：已有实例在运行则提示后退出。
-    // 背景：曾因双实例共存出故障 —— 两个进程靠 SO_REUSEADDR 同时绑定
-    // 17521 端口，IDE hook 事件被随机分流到不同实例，状态撕裂导致桌宠
-    // "没反应"。句柄保持到进程退出由 OS 自动释放。
-    const HANDLE kSingleInstanceMutex =
-        CreateMutexA(nullptr, TRUE, "DutyOn.SingleInstance");
-    if (kSingleInstanceMutex != nullptr &&
-        GetLastError() == ERROR_ALREADY_EXISTS) {
-        // 必须 MessageBoxW：项目按 /utf-8 编译，窄字符串走 ANSI(GBK) 解码会
-        // 把 UTF-8 中文渲染成乱码
-        dutyon::dk::messageBox(nullptr,
-                    L"DutyOn 已经在运行中，请勿重复启动。\r\n\r\n"
-                    L"DutyOn is already running.\r\n"
-                    L"Check the desktop for the existing pet window.",
-                    L"DutyOn", MB_OK | MB_ICONINFORMATION);
-        CloseHandle(kSingleInstanceMutex);
-        return 0;
-    }
-    // nullptr（创建失败，如权限异常）时失败放行：宁可双实例也不误拒启动
-#endif
-
-    signal(SIGINT, signalHandler);
-    signal(SIGTERM, signalHandler);
-#ifndef _WIN32
-    // aplay 管道断裂（声卡未就绪/意外退出）按 EPIPE 错误码处理，由
-    // SoundPlayer 重建流；不能让默认 SIGPIPE 直接杀掉整个进程
-    signal(SIGPIPE, SIG_IGN);
-#endif
-#ifdef _WIN32
-    SetUnhandledExceptionFilter(CrashHandler);
-#endif
+    if (!app::initializeProcess()) return 0;
 
 #ifdef _WIN32
     const char* platform = "Windows (GLFW/OpenGL)";
@@ -614,7 +542,7 @@ int main() {
            FPS);
 
     // 1. 平台窗口（PC: GLFW 透明窗口 / 设备: EGL framebuffer）
-    IPlatformWindow* window = createPlatformWindow();
+    std::unique_ptr<IPlatformWindow> window(createPlatformWindow());
 #ifdef _WIN32
     const auto startup_config = UserConfigStore::load();
     window->setSecondaryCursorBlock(startup_config.secondary_cursor_block);
@@ -630,7 +558,6 @@ int main() {
 #endif
             )) {
         fprintf(stderr, "Window init failed\n");
-        delete window;
         return 1;
     }
 
@@ -721,14 +648,13 @@ int main() {
 #endif
 
     // 2. Cubism Framework（进程级一次）
-    if (!Live2DRenderer::frameworkInit()) {
+    app::CubismSession cubism;
+    if (!cubism.ready()) {
         fprintf(stderr, "Cubism Framework init failed\n");
-        window->shutdown();
-        delete window;
         return 1;
     }
 
-    { // All renderers and workers must die before Cubism and the GL context.
+    // Locals below are destroyed before Cubism, then the platform GL context.
     // 3. 用户配置（复用 1.x ~/.dutyon/config.json）——语言须在 UI 字体构建前生效
     UserConfig cfg = UserConfigStore::load();
     if (!cfg.language.empty()) I18n::setLang(cfg.language);
@@ -1076,6 +1002,7 @@ int main() {
     std::string hook_hint_cache = "未检查";
 #ifdef _WIN32
     WindowsAudioPlayer pc_audio;
+    app::HookMenuJob install_hooks, query_hooks;
     std::vector<WindowsAudioPlayer::Output> pc_audio_outputs;
     uint64_t pc_audio_previous_completion = 0;
     std::string pc_audio_previous_state;
@@ -2107,76 +2034,18 @@ int main() {
 #endif
         } else if (id == "install-hooks") {
 #ifdef _WIN32
-            // 不能在 UI 线程同步跑：HTTP（最长 15s）+ 模态弹窗会把渲染循环
-            // 卡死，且无属主的 MessageBox 可能藏在别的窗口后面 —— 观感就是
-            // “点了没反应/卡死”。后台线程执行；菜单缓存下次开菜单时由
-            // on_menu_open 自动刷新。返回 JSON 是 InstallResult（"success"），
-            // 旧代码查的 "installed" 字段不存在，装成了也报失败。
-            static std::atomic<bool> installing{false};
-            if (!installing.exchange(true)) {
-                std::thread([&]() {
-                    const std::string j = api.installHooks();
-                    const wchar_t* msg =
-                        j.empty() ? L"安装失败：无法连接后端服务"
-                        : (j.find("\"success\":true") != std::string::npos ||
-                           j.find("\"success\": true") != std::string::npos)
-                            ? L"IDE 集成安装完成"
-                            : L"IDE 集成安装失败，请重试";
-                    dutyon::dk::messageBox(nullptr, msg, L"Duty On", MB_OK | MB_ICONINFORMATION);
-                    installing = false;
-                }).detach();
-            }
+            install_hooks.start(app::HookMenuJob::Command::Install);
 #endif
         } else if (id == "hook-status") {
 #ifdef _WIN32
-            // 同上：GET + 弹窗异步化，避免 UI 线程停摆
-            static std::atomic<bool> querying{false};
-            if (!querying.exchange(true)) {
-                std::thread([&]() {
-                    const std::string j = api.getHooks();
-                    std::wstring msg = L"无法连接后端服务。";
-                    if (!j.empty()) {
-                        // 逐项列出，不把 JSON 原文甩给用户
-                        auto on = [&](const char* key) {
-                            return j.find(std::string("\"") + key +
-                                          "\":true") != std::string::npos;
-                        };
-                        struct Item {
-                            const wchar_t* name;
-                            const char* key;
-                        };
-                        static const Item kItems[] = {
-                            {L"Trae", "hooksExist"},
-                            {L"Qoder", "qoderHooksExist"},
-                            {L"Cursor", "cursorHooksExist"},
-                            {L"Codex", "codexHooksExist"},
-                            {L"OpenCode", "opencodePluginExist"},
-                            {L"Claude Code", "claudeHooksExist"},
-                            {L"Antigravity", "antigravityHooksExist"},
-                        };
-                        msg = on("bridgeExists") ? L""
-                                                 : L"桥接脚本缺失，请重新安装 "
-                                                   L"IDE 集成。\r\n\r\n";
-                        for (const auto& it : kItems)
-                            msg += std::wstring(it.name) +
-                                   (on(it.key) ? L"：已接入\r\n"
-                                               : L"：未接入\r\n");
-                        msg +=
-                            L"\r\n未接入通常是因为这台电脑上没有装对应的工具。";
-                    }
-                    dutyon::dk::messageBox(nullptr, msg.c_str(),
-                                           L"IDE 集成状态",
-                                           MB_OK | MB_ICONINFORMATION);
-                    querying = false;
-                }).detach();
-            }
+            query_hooks.start(app::HookMenuJob::Command::Status);
 #endif
         } else if (id == "autostart") {
             api.setAutostart(autostart_cache != 1);
             autostart_cache = api.getAutostart();
         } else if (id == "quit") {
             api.quitApp();  // 后端一起退出
-            g_running = false;
+            app::running = false;
         }
 #ifdef _WIN32
         // ---- 云端账户（登录/注册弹窗 → 成功后全量云恢复）----
@@ -2220,7 +2089,7 @@ int main() {
                 // 重启），随后走正常退出路径释放 exe/dll 锁
                 if (cloud.applyUpdate()) {
                     api.quitApp();
-                    g_running = false;
+                    app::running = false;
                 }
                 break;
             case CloudClient::UpdateState::kAvailable:
@@ -2302,8 +2171,6 @@ int main() {
     float dedicated_canvas_y = 0.0f;
     float dedicated_canvas_w = 0.0f;
     float dedicated_canvas_h = 0.0f;
-    TaskScreenLayout dedicated_layout;
-    SecondaryDisplayLayout secondary_layout;
     // 角色画布当前左边（menu-left 模式下角色区右锚）
     auto canvas_x_px = [&]() -> int {
         if (window->isDedicatedDisplay()) return (int)dedicated_canvas_x;
@@ -2380,7 +2247,7 @@ int main() {
         bool queued = false;
     } thumb_gen;
 
-    while (g_running) {
+    while (app::running) {
         auto now = Clock::now();
         float delta = std::chrono::duration<float>(now - last_frame).count();
         last_frame = now;
@@ -2438,7 +2305,7 @@ int main() {
         }
         // /api/quit 或菜单退出请求（HTTP 线程异步置位）
         if (backend.quitRequested()) {
-            g_running = false;
+            app::running = false;
             break;
         }
         // 配对连接成功：设备首次带 token 轮询上线 → 自动隐藏桌宠窗口，
@@ -3147,16 +3014,17 @@ int main() {
         float menu_top_offset = 0.0f;
         const bool dedicated_display = window->isDedicatedDisplay();
         const auto display_settings = secondary_settings();
-        secondary_layout = dedicated_display
-            ? secondaryDisplayLayout(window->width(), window->height(), display_settings)
-            : SecondaryDisplayLayout{};
+        const auto scene = dedicated_display
+            ? secondarySceneLayout(task_panel, cfg.device_mode, window->width(), window->height(),
+                                   display_settings, (int)current_status.sessions.size())
+            : SecondarySceneLayout{};
+        const auto& dedicated_layout = scene.screen;
+        const auto& secondary_layout = scene.display;
         const bool show_secondary_metrics = dedicated_display && display_settings.show_metrics;
         backend.setSecondaryMonitorActive(window->isVisible() && show_secondary_metrics);
-        const bool show_header_metrics = show_secondary_metrics && secondary_layout.metrics == SecondaryMetrics::Hidden;
-        if (window->isDedicatedDisplay()) {
+        const bool show_header_metrics = scene.header_metrics;
+        if (dedicated_display) {
             const auto& pet = secondary_layout.pet;
-            dedicated_layout = task_panel.screenLayout(cfg.device_mode, pet.w, pet.h,
-                (int)current_status.sessions.size(), 0.0f, true, show_header_metrics);
             dedicated_canvas_x = (float)(pet.x + dedicated_layout.character_x);
             dedicated_canvas_y = (float)(pet.y + pet.h - dedicated_layout.character_y -
                                          dedicated_layout.character_h);
@@ -3315,18 +3183,14 @@ int main() {
             //   横屏（WIN_W>=WIN_H，rotation 0/180）= 左右布局：人偶占左列
             //     （满高），时钟/日期/任务列表在右列自上而下；
             //   竖屏（rotation 90/270）= 沿用上下布局：角色区 + 底部面板。
-            float panel_h = 0.f;  // 竖屏面板区高度（multi 任务列表 / 语音面板）
-            // 语音交互模式：面板常驻——待机=唤醒提示行（单行矮面板）、
-            // 会话=指令列表；底部（竖屏）/ 右列下半（横屏）让位
-            const bool voice_active = (device_mode == "voice");
-            if (voice_active)
-                panel_h = task_panel.voicePanelHeight(
-                    voice_sess == VoiceSess::None ? 0
-                                                  : (int)voice_names.size(), WIN_W, WIN_H);
+            const bool voice_active = device_mode == "voice";
+            const auto scene = deviceSceneLayout(task_panel, device_mode, WIN_W, WIN_H,
+                pc_ready, (int)current_status.sessions.size(),
+                voice_sess == VoiceSess::None ? 0 : (int)voice_names.size());
+            const auto& screen_layout = scene.screen;
+            const float panel_h = scene.voice_height;
             renderer.setCenterV(true);
             gif.setCenterV(true);
-            const auto screen_layout = task_panel.screenLayout(device_mode, WIN_W, WIN_H,
-                pc_ready ? (int)current_status.sessions.size() : 0, panel_h);
             const int char_vx = screen_layout.character_x;
             const int char_vy = screen_layout.character_y;
             const int char_vw = screen_layout.character_w;
@@ -3789,9 +3653,5 @@ int main() {
     photo_player.stop();
 #endif
     ui.shutdown();
-    }
-    Live2DRenderer::frameworkDispose();
-    window->shutdown();
-    delete window;
     return 0;
 }

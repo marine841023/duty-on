@@ -205,14 +205,39 @@ def download_media(url, target):
     return target
 
 
+class MediaError(GenerationError):
+    def __init__(self, message, category, code=None):
+        super().__init__(message)
+        self.category = category
+        self.code = code
+
+
+def media_failure(stderr):
+    # Only emit fixed categories. FFmpeg may echo paths, URLs or credentials.
+    detail = stderr[-16384:].lower()
+    if b"unknown encoder" in detail or b"encoder not found" in detail:
+        return "missing_encoder"
+    if b"no such filter" in detail or b"filter not found" in detail:
+        return "missing_filter"
+    if b"unknown decoder" in detail or b"decoder not found" in detail:
+        return "missing_decoder"
+    if b"invalid data found" in detail or b"error opening input" in detail or b"moov atom not found" in detail:
+        return "invalid_input"
+    return "process_failure"
+
+
 def run_media(arguments, timeout=180):
     command = [env("FFMPEG", "ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-threads", "1", "-filter_threads", "1", *map(str, arguments)]
     try:
         result = subprocess.run(command, capture_output=True, timeout=timeout, check=False)
-    except (subprocess.TimeoutExpired, OSError) as error:
-        raise GenerationError("媒体处理超时或 FFmpeg 不可用") from error
+    except subprocess.TimeoutExpired:
+        raise MediaError("媒体处理超时，请稍后重试", "timeout") from None
+    except OSError:
+        raise MediaError("媒体处理工具不可用，请联系管理员", "tool_unavailable") from None
     if result.returncode:
-        raise GenerationError("媒体格式无法处理，请检查文件或调整抠色参数")
+        category = media_failure(result.stderr)
+        message = "媒体处理工具缺少所需组件，请联系管理员" if category.startswith("missing_") else "媒体格式无法处理，请检查文件或调整抠色参数"
+        raise MediaError(message, category, result.returncode)
     return result.stdout
 
 
@@ -932,7 +957,10 @@ class Task:
         except Exception as error:
             status = "needs_review" if isinstance(error, Uncertain) else "failed"
             message = str(error) if isinstance(error, GenerationError) else "生成或媒体处理失败，请检查 Worker 日志和供应商控制台"
-            LOG.warning("任务 %s %s (%s)", self.job["id"], status, type(error).__name__)
+            if isinstance(error, MediaError):
+                LOG.warning("任务 %s FFmpeg category=%s exit=%s", self.job["id"], error.category, error.code)
+            else:
+                LOG.warning("任务 %s %s (%s)", self.job["id"], status, type(error).__name__)
             if not self.lost:
                 try:
                     self.update(status=status, phase=status, error=message[:600])

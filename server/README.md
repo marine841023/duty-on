@@ -179,6 +179,8 @@ cmake --build device/build --config Release
 
 ## 存储与备份
 
+云同步配置仍读取旧的 `config.json` 和 `config.json.guard`。用户首次成功带版本号保存后，以同目录的 `config.protected.json` 为准：文件内容就是快照，文件存在即表示禁止旧客户端覆盖。备份请保留整个数据卷；回滚旧服务需同时恢复升级前备份，否则看不到升级后保存的配置。
+
 服务是单实例 JSON/文件存储，平台参数另存加密 bbolt 数据库；不能运行多个 cloud 副本共同写同一数据卷。普通请求中的写入有进程内互斥及临时文件替换。数据卷包含密码哈希、会话令牌、配置、上传内容、发布包和参数主密钥，应限制访问并定期备份；不要提交到 Git。外置的 `PROVIDER_MASTER_KEY_FILE` 需单独备份。
 
 ```sh

@@ -1,6 +1,18 @@
-data
-packages
-.env
-*.exe
-dutyon-cloud
-README.md
+# Only inputs used by Dockerfile and Dockerfile.prebuilt may enter the cloud context.
+**
+!/*.go
+!/go.mod
+!/go.sum
+!/web
+/web/**
+!/web/index.html
+!/web/*.js
+!/web/*.css
+!/web/img
+/web/img/**
+!/web/img/*.png
+!/web/img/*.gif
+!/runtime-data
+/runtime-data/**
+!/runtime-data/.keep
+!/dutyon-cloud-linux
